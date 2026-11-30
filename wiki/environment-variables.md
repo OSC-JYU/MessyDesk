@@ -41,6 +41,21 @@ All configuration across the MessyDesk platform, organized by repository.
 | `SERVICE_AUTH_LEGACY_MAIL` | `true` | Also accept the `mail` header of an admin user on consumer routes (current MD-consumers). Set `false` once MD-consumers send the token |
 | `CONSUMER_TTL_SECONDS` | `90` | A consumer not seen for this long is no longer counted as live (they heartbeat every 30 s) |
 
+### Access request mail
+
+Optional. When someone without an account asks for access, a mail with their purpose text goes to
+`ACCESS_REQUEST_MAIL_TO`. It is sent only when both `ACCESS_REQUEST_MAIL_TO` and `SMTP_HOST` are set; a
+failed send is logged as a warning and never fails the request.
+
+| Variable | Default | Notes |
+|----------|---------|-------|
+| `ACCESS_REQUEST_MAIL_TO` | — | Recipient address |
+| `SMTP_HOST` | — | SMTP server |
+| `SMTP_PORT` | `587` | |
+| `SMTP_SECURE` | `false` | `true`: TLS from the start (port 465); `false`: STARTTLS when the server offers it |
+| `SMTP_USER` / `SMTP_PASSWORD` | — | Login; no login when `SMTP_USER` is empty |
+| `MAIL_FROM` | `SMTP_USER`, else `messydesk@localhost` | Sender address |
+
 ### Search, Nomad, help
 
 | Variable | Default | Notes |

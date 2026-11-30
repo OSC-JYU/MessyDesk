@@ -13,10 +13,7 @@
 			"path": "../../roihu"
 		},
 		{
-			"path": "../MD-roihu-slurm"
-		},
-		{
-			"path": "../MD-text-base_fs"
+			"path": "../MD-llm"
 		}
 	],
 	"settings": {}

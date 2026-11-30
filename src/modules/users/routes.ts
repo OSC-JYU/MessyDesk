@@ -4,7 +4,19 @@ import { currentUser, requireAdmin } from '../../platform/http/auth.ts';
 import type { Deps } from '../../app/deps.ts';
 import { validatePatch, withDefaults } from './settings.ts';
 
-export function userRoutes({ users, tokenBudget }: Deps): ServerRoute[] {
+export const MAX_PURPOSE_CHARS = 2000;
+
+/** The purpose text of an access request: optional, a string of at most MAX_PURPOSE_CHARS. */
+function purposeOf(payload: unknown): string {
+    const raw = (payload as { purpose?: unknown } | null)?.purpose;
+    if (raw === undefined || raw === null) return '';
+    if (typeof raw !== 'string') throw Boom.badRequest('purpose must be text');
+    const purpose = raw.trim();
+    if (purpose.length > MAX_PURPOSE_CHARS) throw Boom.badRequest(`purpose is at most ${MAX_PURPOSE_CHARS} characters`);
+    return purpose;
+}
+
+export function userRoutes({ users, tokenBudget, mailer }: Deps): ServerRoute[] {
     return [
         {
             method: 'GET',
@@ -94,7 +106,10 @@ export function userRoutes({ users, tokenBudget }: Deps): ServerRoute[] {
             handler: async (request) => {
                 const mail = request.headers.mail;
                 if (!mail) throw Boom.badRequest('Missing user identification');
-                await users.addRequest(String(mail), String(request.headers.displayname || mail));
+                const purpose = purposeOf(request.payload);
+                const name = String(request.headers.displayname || mail);
+                await users.addRequest(String(mail), name, purpose);
+                void mailer.notifyAccessRequest({ mail: String(mail), name, purpose });
                 return { status: 'ok' };
             },
         },

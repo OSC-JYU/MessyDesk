@@ -5,6 +5,7 @@ import type { ArcadeClient } from '../platform/arcade/client.ts';
 import type { Logger } from '../platform/logger.ts';
 import type { NomadClient } from '../platform/nomad/nomad.ts';
 import type { SolrClient } from '../platform/solr/solr.ts';
+import type { Mailer } from '../platform/mail/mailer.ts';
 import type { SseHub } from '../platform/sse/hub.ts';
 import type { DataLayout } from '../platform/storage/layout.ts';
 import type { GraphStore } from '../shared/graph-store.ts';
@@ -41,6 +42,7 @@ import type { UsersService } from '../modules/users/users.ts';
 export interface Deps {
     config: Config;
     logger: Logger;
+    mailer: Mailer;
     db: ArcadeClient;
     store: GraphStore;
     layout: DataLayout;

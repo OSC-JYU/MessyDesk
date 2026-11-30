@@ -82,10 +82,10 @@ export class UsersService {
         return this.db.sql('DELETE FROM Request WHERE @rid = :rid', { rid: toRid(rid) });
     }
 
-    async addRequest(mail: string, name: string): Promise<void> {
+    async addRequest(mail: string, name: string, purpose = ''): Promise<void> {
         const pending = await this.db.first('SELECT count(*) AS n FROM Request WHERE id = :id', { id: mail });
         const user = await this.find(mail);
         if (Number(pending?.n) > 0 || user) throw Boom.conflict('User has already requested or has access');
-        await this.store.createVertex('Request', { id: mail, label: name, date: '[TIMESTAMP]' });
+        await this.store.createVertex('Request', { id: mail, label: name, purpose, date: '[TIMESTAMP]' });
     }
 }

@@ -20,6 +20,16 @@ function bool(name: string, fallback: boolean): boolean {
     return ['1', 'true', 'yes', 'on'].includes(value.trim().toLowerCase());
 }
 
+export interface MailConfig {
+    accessRequestTo: string;
+    host: string;
+    port: number;
+    secure: boolean;
+    user: string;
+    password: string;
+    from: string;
+}
+
 export interface Config {
     port: number;
     development: boolean;
@@ -38,6 +48,7 @@ export interface Config {
     serviceRegistryPath: string;
     consumerTtlSeconds: number;
     secretIdleMinutes: number;
+    mail: MailConfig;
     queue: {
         dbPath: string;
         maxAttempts: number;
@@ -93,6 +104,16 @@ export function loadConfig(root = process.cwd()): Config {
         consumerTtlSeconds: num('CONSUMER_TTL_SECONDS', 90),
         // How long a user's API key (kept in memory only) lives without being used by a job.
         secretIdleMinutes: num('SECRET_IDLE_MINUTES', 360),
+        // Access request mail goes out only when both ACCESS_REQUEST_MAIL_TO and SMTP_HOST are set.
+        mail: {
+            accessRequestTo: str('ACCESS_REQUEST_MAIL_TO', ''),
+            host: str('SMTP_HOST', ''),
+            port: num('SMTP_PORT', 587),
+            secure: bool('SMTP_SECURE', false),
+            user: str('SMTP_USER', ''),
+            password: str('SMTP_PASSWORD', ''),
+            from: str('MAIL_FROM', str('SMTP_USER', 'messydesk@localhost')),
+        },
         queue: {
             dbPath: str('QUEUE_DB_PATH', path.join(dataDir, 'queue.sqlite')),
             maxAttempts: num('QUEUE_DB_MAX_ATTEMPTS', 3),

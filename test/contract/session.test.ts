@@ -98,6 +98,20 @@ test('permission requests: create without auth, list and delete', async () => {
     assert.ok(!after.body.find((r: any) => r.id === mail));
 });
 
+test('permission request stores the purpose and refuses a bad one', { skip: onlyNew }, async () => {
+    const mail = `${uniq('purpose').replace(' ', '.')}@example.com`;
+    const created = await call('POST', '/api/permissions/request', { user: null, headers: { mail }, body: { purpose: ' OCR of letters ' } });
+    assert.equal(created.status, 200);
+    const row = (await get('/api/permissions/request')).body.find((r: any) => r.id === mail);
+    assert.equal(row.purpose, 'OCR of letters');
+    await del(`/api/permissions/request/${row['@rid'].replace('#', '')}`);
+
+    const notText = await call('POST', '/api/permissions/request', { user: null, headers: { mail }, body: { purpose: 5 } });
+    assert.equal(notText.status, 400);
+    const tooLong = await call('POST', '/api/permissions/request', { user: null, headers: { mail }, body: { purpose: 'x'.repeat(2001) } });
+    assert.equal(tooLong.status, 400);
+});
+
 test('permission request without identity is 400', async () => {
     const res = await call('POST', '/api/permissions/request', { user: null, body: {} });
     assert.equal(res.status, 400);

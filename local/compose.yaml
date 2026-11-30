@@ -122,6 +122,13 @@ services:
       SERVICE_TOKEN: ${SERVICE_TOKEN}
       SERVICE_AUTH_LEGACY_MAIL: "false"
       API_URL: http://localhost:${MD_PORT:-8200}/
+      ACCESS_REQUEST_MAIL_TO: ${ACCESS_REQUEST_MAIL_TO:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      MAIL_FROM: ${MAIL_FROM:-}
     volumes:
       - md-data:/src/data:z
     security_opt: *shared-label

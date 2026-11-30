@@ -18,7 +18,7 @@ Auth: **user** = `mail` header (or dev mode), **admin** = user with `access: adm
 | PUT | `/api/me/settings` | user | partial `{theme, cookie, motion, group_pdf, lineage_compare, hide_demos, desk_view}`; 400 on unknown keys/values. `hide_demos` (`on` hides the Learn MessyDesk card) and `desk_view` (`grid`, `list`) are for the front page |
 | GET / POST | `/api/users` | admin | list / create `{id, label}` (400 invalid, 409 exists) |
 | PUT | `/api/users/{rid}/service-groups` | admin | `{service_groups: []}` |
-| POST | `/api/permissions/request` | open | identity from headers; 409 when already requested or a user |
+| POST | `/api/permissions/request` | open | identity from headers; body `{ purpose }` (text, at most 2000 characters, optional); 409 when already requested or a user; mails `ACCESS_REQUEST_MAIL_TO` when SMTP is configured |
 | GET | `/api/permissions/request` | admin | |
 | DELETE | `/api/permissions/request/{rid}` | admin | |
 

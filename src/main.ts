@@ -9,6 +9,7 @@ import { ensureDatabase, ensureSchema } from './platform/arcade/schema.ts';
 import { registerAuth } from './platform/http/auth.ts';
 import { createServer, registerErrorLogging, staticRoute } from './platform/http/server.ts';
 import { createLogger } from './platform/logger.ts';
+import { Mailer } from './platform/mail/mailer.ts';
 import { NomadClient } from './platform/nomad/nomad.ts';
 import { SolrClient } from './platform/solr/solr.ts';
 import { SseHub } from './platform/sse/hub.ts';
@@ -144,7 +145,7 @@ async function main(): Promise<void> {
     const demos = new DemosService({ dataDir: config.dataDir, access, covers, exporter: new DemoExporter(db, layout, config.apiUrl), importer: demoImporter });
 
     const deps: Deps = {
-        config, logger, db, store, layout, sse, solr, nomad, queue, publisher, access, users, projects, covers, demos,
+        config, logger, mailer: new Mailer(config.mail, logger), db, store, layout, sse, solr, nomad, queue, publisher, access, users, projects, covers, demos,
         deskGraph, nodes, graph, deletes, files, thumbnails,
         semantic: new SemanticSearch({ db, access, registry, publisher, sse, layout, logger }),
         setMerge: new SetMerge(db, store, layout, access, nodes),
