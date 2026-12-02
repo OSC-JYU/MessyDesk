@@ -29,6 +29,9 @@ The API listens on `http://localhost:8200`. Configuration is environment variabl
 | `SERVICE_AUTH_LEGACY_MAIL` | `true` (default) until MD-consumers send the token |
 | `MODE=development` | every request is `DEV_USER` (no proxy needed) |
 
+For production setup (automatic database creation, adding the first admin user, security), see
+[docs/production.md](docs/production.md).
+
 ## Tests
 
 ```bash
