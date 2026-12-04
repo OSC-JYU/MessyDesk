@@ -81,6 +81,12 @@ See [queue-system.md](architecture/queue-system.md#configuration): `QUEUE_DB_PAT
 `QUEUE_DB_SWEEPER_DONE_CANCELLED_MINUTES`, `QUEUE_BATCH_ABORT_CONSECUTIVE`,
 `QUEUE_BATCH_ABORT_PERCENT`, `LOG_QUEUE_CONTEXT`.
 
+### Cruncher pipelines
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `PIPELINES_ENABLED` | `false` | Enables saved pipeline routes and run reconciliation. Pipeline jobs need compatible workers. See [Cruncher Pipelines](architecture/cruncher-pipelines.md). |
+
 ## MD-consumers
 
 **[verified]** from `MD-consumers/src/index.mjs` and `MD-consumers/src/funcs.mjs`:

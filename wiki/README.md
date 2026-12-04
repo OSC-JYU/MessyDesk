@@ -16,6 +16,7 @@ This wiki documents the architecture, design decisions, invariants, and non-obvi
 - [Backend Structure](architecture/backend-structure.md) — Modules, layers, access control, ArcadeDB modes, auth, tests
 - [Graph Data Model](architecture/graph-data-model.md) — ArcadeDB schema, vertices, edges, access control
 - [Process Lifecycle](architecture/process-lifecycle.md) — File processing pipeline from UI trigger to result materialization
+- [Cruncher Pipelines](architecture/cruncher-pipelines.md) — Saved workflows, run checkpoints, and worker contracts
 - [Service Architecture](architecture/services/service_architecture.md) — Service contracts and adapter layer
 - [Consumers](architecture/services/consumers.md) — Consumer options and queue backends
 - [Queue System](architecture/queue-system.md) — NATS JetStream and SQLite queue details
