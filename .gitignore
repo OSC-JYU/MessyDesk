@@ -6,3 +6,4 @@ public/help/services/
 
 # local compose secrets
 local/.env
+local/__pycache__

@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MessyDesk Help - Cruncher pipelines</title>
+  <link rel="stylesheet" href="/api/help/styles/help.css" />
+</head>
+<body>
+  <main class="page">
+    <nav class="help-nav"><a href="/help">Index</a><a href="/help/how-it-works">How It Works</a><a href="/help/tools">Tools</a><a href="/help/tags">Tags</a><a href="/help/pdf-handling">Pdf Handling</a><a href="/help/zip-handling">Zip Handling</a><a href="/help/editing-files">Editing Files</a><a href="/help/sets">Sets</a><a href="/help/rois">ROIs</a><a href="/help/search">Search</a><a href="/help/principles">Principles</a><a href="/help/faq">Faq</a><a class="active" href="/help/pipelines">Pipelines</a></nav>
+    <article class="content">
+      <h1>Cruncher pipelines</h1>
+<p>A cruncher pipeline saves a sequence of cruncher tasks and their settings so
+you can repeat the same workflow on other files. You choose the input files
+when you start a run; you do not have to enter the settings again.</p>
+<p>If <strong>Pipelines</strong> is missing from the desk menu, ask your MessyDesk administrator
+whether pipelines are enabled on your server.</p>
+<h2>Save a workflow as a pipeline</h2>
+<ol>
+<li>Run the crunchers on an example file to create the chain you want to reuse.</li>
+<li>In the desk graph, select the first <strong>cruncher node</strong>, not its input file.
+Choose <strong>Convert to pipeline</strong> in the selected-item panel.</li>
+<li>Check the preview. It shows every step and its recorded settings, from the
+selected cruncher to the end of the chain.</li>
+<li>Enter a <strong>Pipeline name</strong> and choose <strong>Save pipeline</strong>.</li>
+</ol>
+<p>Each step must take files as input and produce files as output. You cannot
+choose a path through a branch or remove steps in the preview. If conversion
+fails because the chain branches or settings are missing, run the intended
+sequence on an example file again, then convert the new chain.</p>
+<p>For example, to make an image-only PDF, use PyPDF to split an original PDF
+into one-page PDFs, Poppler to render those pages as PNGs, and PyPDF&#39;s
+<strong>Create PDF from images</strong> to assemble the PNGs. When splitting, turn off
+<strong>Delete the original PDF after splitting</strong>: a saved pipeline must keep the
+original available for recovery.</p>
+<h2>Run a saved pipeline</h2>
+<ol>
+<li>Select a file or set in the desk graph and choose <strong>Run pipeline</strong>.</li>
+<li>Choose a <strong>Saved pipeline</strong>. For a set, select files in the order you want
+them processed, or choose <strong>Select all in set order</strong>. A set supplies
+individual inputs; the pipeline does not process the whole selection as
+one file.</li>
+<li>Review <strong>Input files in run order</strong>, then choose <strong>Start run</strong>.</li>
+</ol>
+<p>The run finishes all steps for one input before starting the next. Pages from
+the same input can be processed in parallel, but recombination follows page
+order, not the order in which the jobs finish. Intermediate and final files
+stay in the same project. Select a pipeline cruncher or output file in the
+graph to see its <strong>Run</strong> and <strong>Attempt</strong> labels.</p>
+<h2>Check progress, cancel, or resume</h2>
+<p>Open <strong>Pipelines</strong> in the desk menu, then choose <strong>Pipeline runs</strong>. The list
+shows the status, the number of inputs completed, the current step, and any
+reported error.</p>
+<ul>
+<li><strong>Cancel run</strong> stops new jobs from starting. The run can show <strong>draining</strong>
+while jobs already in progress finish. Files from completed steps are kept.</li>
+<li><strong>Resume</strong> is available to the person who started the run after it has failed
+or finished cancelling. It starts at the first unfinished step or input,
+using the settings saved when the run started. Partial files from an earlier
+attempt can still be inspected, but later steps will not use them.</li>
+<li>If a file needed to resume was deleted, or you no longer have the required
+access, the run cannot resume. Check the reported error before retrying.</li>
+</ul>
+<h2>Rename, replace, or share a pipeline</h2>
+<p>Under <strong>Pipelines</strong>, use <strong>Edit</strong> to rename a pipeline you manage. To change
+its steps or settings, run the revised chain and convert it. In the preview,
+choose <strong>Replace a saved pipeline (optional)</strong> before saving. New runs use the
+updated definition; existing runs, including resumed ones, keep their original
+steps and settings.</p>
+<p>Personal pipelines can be reused in any project where you can run the
+required crunchers. Administrators can select <strong>Share as an administrator</strong>
+when saving a new pipeline and assign it to service groups or individual
+users. Recipients can run the pipeline but cannot edit it. Sharing does not
+grant access to projects or crunchers.</p>
+
+    </article>
+  </main>
+</body>
+</html>
