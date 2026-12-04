@@ -121,6 +121,7 @@ services:
       SOLR_URL: http://solr:8983/solr
       SERVICE_TOKEN: ${SERVICE_TOKEN}
       SERVICE_AUTH_LEGACY_MAIL: "false"
+      PIPELINES_ENABLED: ${PIPELINES_ENABLED:-false}
       API_URL: http://localhost:${MD_PORT:-8200}/
       ACCESS_REQUEST_MAIL_TO: ${ACCESS_REQUEST_MAIL_TO:-}
       SMTP_HOST: ${SMTP_HOST:-}

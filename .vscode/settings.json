@@ -1,0 +1,22 @@
+{
+    "chat.mcp.serverSampling": {
+        "MessyDesk/.vscode/mcp.json: csc-docs": {
+            "allowedModels": [
+                "copilot/auto",
+                "copilotcli/auto",
+                "agent-host-claude:@provider=copilot:claude-opus-5",
+                "agent-host-copilotcli:claude-opus-5.5",
+                "agent-host-claude:@provider=copilot:claude-opus-5.5",
+                "copilot/claude-opus-5.5",
+                "copilotcli/claude-opus-5.5",
+                "copilot/claude-sonnet-5",
+                "copilotcli/claude-sonnet-5",
+                "agent-host-copilotcli:claude-sonnet-5.5",
+                "agent-host-claude:@provider=copilot:claude-sonnet-5.5",
+                "copilot/claude-sonnet-5.5",
+                "copilotcli/claude-sonnet-5.5",
+                "agent-host-copilotcli:auto"
+            ]
+        }
+    }
+}

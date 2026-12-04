@@ -10,10 +10,25 @@ You don't need to create the database yourself. On every start the backend:
 
 This happens whatever `MODE` is set to. Requirements:
 
-- ArcadeDB must be running and reachable at `DB_URL`/`DB_PORT`. If it can't be reached, the backend
-  tries once more after 10 seconds and then exits.
-- `DB_PASSWORD` (the ArcadeDB root password) must be set, or the backend exits at startup.
+- ArcadeDB must be running and reachable at `DB_HOST`/`DB_PORT`. If it can't be reached, the
+  backend tries once more after 10 seconds and then exits. The log says why it failed.
+- `DB_PASSWORD` (the password of `DB_USER`, default `root`) must be set, or the backend exits at
+  startup.
 - Set `LEGACY_ARCADEDB=false` when you use a newer ArcadeDB than 23.7.1.
+
+### When DB_USER is not root
+
+ArcadeDB only lets `root` create databases. With any other `DB_USER` the startup fails with
+`Response code 403 (Only root user is authorized to execute server commands)`. Create the empty
+database once as root and restart MessyDesk:
+
+```bash
+curl -u root:ROOT_PASSWORD -H 'Content-Type: application/json' \
+  -d '{"command":"create database messydesk"}' https://arcadedb.example.org/api/v1/server
+```
+
+`DB_USER` needs admin rights on that database (it creates the schema). MessyDesk sees the database
+is still empty and sets it up exactly as it would a database it created itself.
 
 All variables are listed in [wiki/environment-variables.md](../wiki/environment-variables.md).
 

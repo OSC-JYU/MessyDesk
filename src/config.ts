@@ -48,6 +48,7 @@ export interface Config {
     serviceRegistryPath: string;
     consumerTtlSeconds: number;
     secretIdleMinutes: number;
+    pipelinesEnabled: boolean;
     mail: MailConfig;
     queue: {
         dbPath: string;
@@ -104,6 +105,7 @@ export function loadConfig(root = process.cwd()): Config {
         consumerTtlSeconds: num('CONSUMER_TTL_SECONDS', 90),
         // How long a user's API key (kept in memory only) lives without being used by a job.
         secretIdleMinutes: num('SECRET_IDLE_MINUTES', 360),
+        pipelinesEnabled: bool('PIPELINES_ENABLED', false),
         // Access request mail goes out only when both ACCESS_REQUEST_MAIL_TO and SMTP_HOST are set.
         mail: {
             accessRequestTo: str('ACCESS_REQUEST_MAIL_TO', ''),

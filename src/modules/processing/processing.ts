@@ -12,7 +12,7 @@ import path from 'node:path';
 import type { ArcadeClient } from '../../platform/arcade/client.ts';
 import { toRid } from '../../platform/ids.ts';
 import type { SseHub } from '../../platform/sse/hub.ts';
-import { ensureDir, writeJson } from '../../platform/storage/fsutil.ts';
+import { ensureDir, exists, writeJson } from '../../platform/storage/fsutil.ts';
 import type { DataLayout } from '../../platform/storage/layout.ts';
 import { EDGE, type GraphStore } from '../../shared/graph-store.ts';
 import { SERVICE } from '../../shared/service-ids.ts';
@@ -21,12 +21,16 @@ import { BatchState } from '../batches/batch-state.ts';
 import type { FilesService } from '../files/files.ts';
 import type { NodesService } from '../nodes/nodes.ts';
 import type { Publisher } from '../queue/publisher.ts';
+import type { PipelineDispatchJob } from '../queue/queue.ts';
+import type { PipelineRun, PipelineStep } from '../pipelines/runs.ts';
+import type { UserRecord } from '../../platform/http/auth.ts';
+import { servicesForNode } from '../services/matching.ts';
 import { resolveBehaviour, type ServiceRegistry } from '../services/registry.ts';
 import type { SolrClient } from '../../platform/solr/solr.ts';
 import type { TagFields } from '../tags/tags.ts';
 import type { TokenBudget } from '../usage/token-budget.ts';
 import type { SecretVault } from '../secrets/vault.ts';
-import { manyToOneGroups } from './grouping.ts';
+import { manyToOneGroups, sortFiles } from './grouping.ts';
 import { isRoiSet, planRoiRun, referencesLocally, roiMode, type RoiImage } from './roi-runs.ts';
 import { pageInRange, parsePageRange } from '../../shared/page-range.ts';
 
@@ -228,6 +232,108 @@ export class ProcessingService {
         return this.files.metadata(source['@rid'], userRid);
     }
 
+    private pipelineTask(step: PipelineStep, user: Pick<UserRecord, 'service_groups'>) {
+        const service = this.service(step.serviceId);
+        const def = service.tasks?.[step.taskId];
+        const requested = { id: step.taskId, params: step.params, ...(step.modelId ? { model: step.modelId } : {}) };
+        this.requireKey(service, null);
+        if (!def || service.external_tasks || isSearchOutputTask(service, requested)) {
+            throw Boom.badData(`Task ${step.taskId} is not a supported file-producing pipeline step`);
+        }
+        if (!(service.consumers || []).length || service.category === 'system') throw Boom.badData(`Cruncher ${step.serviceId} is unavailable`);
+        for (const groups of [service.service_groups, def.service_groups]) {
+            if (groups && !groups.some((group: string) => user.service_groups?.includes(group))) {
+                throw Boom.forbidden(`Task ${step.taskId} is not available to this user`);
+            }
+        }
+        const task = this.prepareTask(service, requested, false);
+        if (step.modelId && !task.model) throw Boom.badData(`Saved model ${step.modelId} is unavailable`);
+        if ([SERVICE.PDF_SPLITTER, SERVICE.PDF_SPLITTER_LEGACY].includes(service.id) && task.id === 'split'
+            && ![false, 'false'].includes(task.params?.delete_original)) {
+            throw Boom.badData('A pipeline PDF split must keep its source file');
+        }
+        return { service, def, task, requested, behaviour: resolveBehaviour(service, task) };
+    }
+
+    private async pipelineFiles(rids: string[], projectRid: string, userRid: string) {
+        const files = [];
+        for (const rid of rids) {
+            const file = await this.files.metadata(rid, userRid);
+            if (file?.['@type'] !== 'File' || file.project_rid !== projectRid || !file.path || file._file_removed || !(await exists(file.path))) {
+                throw Boom.badData(`Pipeline input ${rid} is missing or not accessible in this project`);
+            }
+            files.push(file);
+        }
+        return files;
+    }
+
+    validatePipelineSteps(steps: PipelineStep[], user: Pick<UserRecord, 'service_groups'>): void {
+        for (const step of steps) this.pipelineTask(step, user);
+    }
+
+    async validatePipelineInputs(step: PipelineStep, rids: string[], projectRid: string, user: Pick<UserRecord, 'rid' | 'service_groups'>, separate = false): Promise<void> {
+        const selected = this.pipelineTask(step, user);
+        const files = await this.pipelineFiles(rids, projectRid, user.rid);
+        if (separate) for (const file of files) this.checkPipelineCompatibility(selected, [file], user);
+        else this.checkPipelineCompatibility(selected, files, user);
+    }
+
+    private checkPipelineCompatibility({ service, def, task, behaviour }: ReturnType<ProcessingService['pipelineTask']>, files: any[], user: Pick<UserRecord, 'service_groups'>): void {
+        const asSet = files.length > 1 || def.set_only || behaviour === 'many-to-one' || behaviour === 'whole-set';
+        for (const file of files) {
+            const target = asSet ? { '@type': 'Set', extensions: [file.extension], types: [file.type] } : file;
+            if (!servicesForNode({ [service.id]: service }, target, undefined, user, []).for_format[0]?.tasks?.[task.id]) {
+                throw Boom.badData(`Task ${task.id} is unavailable for pipeline input ${file['@rid']}`);
+            }
+        }
+    }
+
+    async preparePipelineStep(run: PipelineRun): Promise<PipelineDispatchJob[]> {
+        const step = run.steps[run.stepIndex];
+        if (!step || !run.inputRids.length) throw Boom.badData('Pipeline step or its inputs are missing');
+        const user = await this.db.firstByRid('active, service_groups', run.userRid, "@type = 'User'");
+        if (!user || user.active === false) throw Boom.forbidden('Pipeline user is no longer active');
+        const selected = this.pipelineTask(step, user);
+        const { service, def, task, requested, behaviour } = selected;
+        const files = await this.pipelineFiles(run.inputRids, run.projectRid, run.userRid);
+        this.checkPipelineCompatibility(selected, files, user);
+        const asSet = files.length > 1 || def.set_only || behaviour === 'many-to-one' || behaviour === 'whole-set';
+        const inputs = filterSetPages(def, task, files);
+        if (def.source === 'source_file') {
+            for (const file of inputs) {
+                const source = await this.sourceFileOf(file['@rid'], run.userRid);
+                if (source) file.source = source;
+            }
+        }
+        const grouped = behaviour === 'many-to-one';
+        const aggregate = grouped || behaviour === 'whole-set';
+        const root = aggregate ? await this.files.metadata(run.sourceRids[run.inputIndex], run.userRid) : null;
+        if (aggregate && root?.project_rid !== run.projectRid) throw Boom.badData('Pipeline root input is no longer accessible');
+        const process = await this.nodes.createProcess({ service, task, file: inputs[0] }, { runId: run.id, attemptId: run.attemptId });
+        await ensureDir(process.path);
+        await writeJson(path.dirname(process.path), 'params.json', requested);
+        const base = { service, task, process, project_rid: run.projectRid, userId: run.userRid, behaviour };
+        if (behaviour === 'whole-set') {
+            return [{
+                queue: `${service.id}_batch`,
+                message: { ...base, file: inputs[0], files: sortFiles(inputs), whole_set: true, root_source: root },
+            }];
+        }
+        const ordered = grouped ? sortFiles(inputs) : inputs;
+        return ordered.map((file, index) => ({
+            queue: grouped || asSet ? `${service.id}_batch` : queueName(service, task, service.id),
+            message: {
+                ...base, file,
+                ...(grouped ? {
+                    set_process: process['@rid'],
+                    root_source: root, root_source_rid: root['@rid'], root_source_label: root.label,
+                    group_size: ordered.length, total_files: ordered.length, current_file: index + 1,
+                    batch_total_files: ordered.length, batch_current_file: index + 1,
+                } : {}),
+            },
+        }));
+    }
+
     // ---- single file ---------------------------------------------------------------------
 
     /** POST /api/queue/{topic}/files/{rid}/{roi?}. Returns the rid as given. */
@@ -332,6 +438,9 @@ export class ProcessingService {
         const taskName = task?.name || task?.id || topic;
 
         if (!prompt && behaviour === 'whole-set') {
+            if (listing.files.length < listing.file_count) {
+                throw Boom.badRequest(`The set has ${listing.file_count} files; a whole-set task can process at most ${listing.limit}`);
+            }
             return this.dispatchWholeSet({ topic, service, task, set, files, payload, userRid });
         }
 
@@ -497,10 +606,12 @@ export class ProcessingService {
         const entries: any[] = [];
         for (const f of files) {
             const meta = await this.files.metadata(f['@rid'], userRid);
-            if (!meta?.path) continue;
-            entries.push({ '@rid': meta['@rid'], label: meta.label, path: meta.path, type: meta.type, extension: meta.extension });
+            if (!meta?.path) throw Boom.badRequest(`Cannot process the whole set: missing file path for ${f['@rid']}`);
+            entries.push({
+                '@rid': meta['@rid'], label: meta.label, path: meta.path, type: meta.type, extension: meta.extension,
+                page_number: meta.page_number, original_filename: meta.original_filename,
+            });
         }
-        if (!entries.length) throw Boom.badRequest('Set has no files to process');
         await this.attachSources(entries);
         const taskName = task?.name || task?.id || topic;
         if (service.tasks?.[task.id]?.output === 'file') {
@@ -739,4 +850,3 @@ export class ProcessingService {
         return { project_rid: project, deleted: true, source_sets_found: sources.length, requeued_sets: requeuedSets, requeued_files: requeuedFiles, warnings };
     }
 }
-

@@ -23,6 +23,10 @@ podman-compose up -d --build
 `docker compose up -d --build` works the same way. Open http://localhost:8200 (`MD_PORT` in `.env`).
 The first build takes a while; later starts are quick.
 
+To try saved cruncher pipelines, set `PIPELINES_ENABLED=true` in `.env`
+and recreate the backend. Build the workers from the matching `MD-consumers`
+checkout; older workers cannot claim pipeline jobs.
+
 ## What runs
 
 | Container | Purpose |

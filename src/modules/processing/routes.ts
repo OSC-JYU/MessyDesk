@@ -10,6 +10,14 @@ import path from 'node:path';
 
 const SERVICE_ONLY = { auth: { strategy: 'service' } };
 
+function queueLeaseAttempt(value: unknown): number | undefined {
+    if (value === undefined) return undefined;
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) {
+        throw Boom.badRequest('lease_attempt must be a positive integer');
+    }
+    return value;
+}
+
 function rid(value: string): string {
     const r = tryRid(value);
     if (!r) throw Boom.badRequest('Invalid RID format');
@@ -223,9 +231,9 @@ export function processingRoutes({ processing, queue, batches, sse, access, resu
             path: '/api/queue/claim',
             options: SERVICE_ONLY,
             handler: async (request) => {
-                const { topic, adapter_id: adapterId } = (request.payload || {}) as any;
+                const { topic, adapter_id: adapterId, pipeline_version: pipelineVersion } = (request.payload || {}) as any;
                 if (!topic || !adapterId) throw Boom.badRequest('topic and adapter_id are required');
-                const job = queue.claim(topic, adapterId);
+                const job = queue.claim(topic, adapterId, pipelineVersion);
                 if (!job) return { job: null };
                 // Token limits are checked again here, so a running batch stops at the limit.
                 const overBudget = await tokenBudget.check(job.payload).catch(() => null);
@@ -254,9 +262,9 @@ export function processingRoutes({ processing, queue, batches, sse, access, resu
             path: '/api/queue/{job_id}/heartbeat',
             options: SERVICE_ONLY,
             handler: (request) => {
-                const { adapter_id: adapterId } = (request.payload || {}) as any;
+                const { adapter_id: adapterId, lease_attempt: leaseAttempt } = (request.payload || {}) as any;
                 if (!adapterId) throw Boom.badRequest('adapter_id is required');
-                if (!queue.heartbeat(Number(request.params.job_id), adapterId)) throw Boom.notFound('Job not found or not owned by this adapter');
+                if (!queue.heartbeat(Number(request.params.job_id), adapterId, queueLeaseAttempt(leaseAttempt))) throw Boom.notFound('Job not found or not owned by this adapter');
                 return { ok: true };
             },
         },
@@ -265,11 +273,11 @@ export function processingRoutes({ processing, queue, batches, sse, access, resu
             path: '/api/queue/{job_id}/complete',
             options: SERVICE_ONLY,
             handler: async (request) => {
-                const { adapter_id: adapterId } = (request.payload || {}) as any;
+                const { adapter_id: adapterId, lease_attempt: leaseAttempt } = (request.payload || {}) as any;
                 if (!adapterId) throw Boom.badRequest('adapter_id is required');
                 const jobId = Number(request.params.job_id);
                 const payload = queue.payloadOf(jobId);
-                if (!queue.complete(jobId, adapterId)) throw Boom.notFound('Job not found or not owned by this adapter');
+                if (!queue.complete(jobId, adapterId, queueLeaseAttempt(leaseAttempt))) throw Boom.notFound('Job not found or not owned by this adapter');
                 await releaseFinished(payload);
                 return { ok: true };
             },
@@ -279,11 +287,11 @@ export function processingRoutes({ processing, queue, batches, sse, access, resu
             path: '/api/queue/{job_id}/fail',
             options: SERVICE_ONLY,
             handler: async (request) => {
-                const { adapter_id: adapterId, error } = (request.payload || {}) as any;
+                const { adapter_id: adapterId, error, lease_attempt: leaseAttempt } = (request.payload || {}) as any;
                 if (!adapterId) throw Boom.badRequest('adapter_id is required');
                 const jobId = Number(request.params.job_id);
                 const payload = queue.payloadOf(jobId);
-                const result = queue.fail(jobId, error || 'unknown error', adapterId);
+                const result = queue.fail(jobId, error || 'unknown error', adapterId, queueLeaseAttempt(leaseAttempt));
                 if (!result) throw Boom.notFound('Job not found or not owned by this adapter');
                 // A job that will be retried keeps its key.
                 if (result.permanent || result.cancelled || result.batch_aborted) await releaseFinished(payload);

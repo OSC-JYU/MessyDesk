@@ -2,7 +2,7 @@
 # Built by local/compose.yaml with the MessyDesk-UI checkout as the extra build context "ui".
 # Once the UI moves into this repository, the main Dockerfile can do this and this file goes away.
 
-FROM node:23.3-bookworm-slim AS ui-build
+FROM node:24-bookworm-slim AS ui-build
 WORKDIR /ui
 COPY --from=ui package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
@@ -14,7 +14,7 @@ COPY --from=ui lang ./lang
 ENV VITE_PUBLIC_PATH="" VITE_API_PATH=""
 RUN npx vite build
 
-FROM node:23.3-bookworm-slim AS build
+FROM node:24-bookworm-slim AS build
 WORKDIR /src
 COPY package.json package-lock.json tsconfig.json ./
 RUN npm ci
@@ -22,7 +22,7 @@ COPY src ./src
 COPY test ./test
 RUN npx tsc -p tsconfig.json
 
-FROM node:23.3-bookworm-slim
+FROM node:24-bookworm-slim
 WORKDIR /src
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
@@ -35,4 +35,4 @@ COPY --from=ui-build /ui/dist ./public
 RUN mkdir -p data && chown -R node:node /src
 USER node
 EXPOSE 8200
-CMD ["node", "--experimental-sqlite", "dist/src/main.js"]
+CMD ["node", "dist/src/main.js"]

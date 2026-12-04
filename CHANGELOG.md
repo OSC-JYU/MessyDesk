@@ -1,5 +1,17 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+- Docker images use Node.js 24 LTS (`node:24-bookworm-slim`) instead of the end-of-life Node 23;
+  `node:sqlite` no longer needs the `--experimental-sqlite` flag.
+- Startup logs why the database could not be initialised (HTTP status and ArcadeDB's reason, or the
+  network error), with a hint when `DB_USER` is not allowed to create databases.
+
+### Fixed
+- An empty database created by hand (needed when `DB_USER` is not root) now gets the same
+  creation-time properties (`created` timestamps, `Project.label`) as one MessyDesk creates.
+
 ## [0.2.0] - 2026-11-20
 
 First public release of the rewritten MessyDesk backend (TypeScript). It keeps the HTTP API,

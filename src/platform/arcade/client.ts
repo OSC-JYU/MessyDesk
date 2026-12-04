@@ -51,6 +51,13 @@ export class DbError extends Error {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** fetch() only says "fetch failed"; the reason (DNS, refused, TLS certificate...) is in `cause`. */
+function networkError(error: unknown): DbError {
+    const cause = (error as { cause?: { code?: string; message?: string } })?.cause;
+    const reason = cause ? ` (${[cause.code, cause.message].filter(Boolean).join(': ')})` : '';
+    return new DbError(`ArcadeDB unreachable: ${(error as Error).message}${reason}`, null, null);
+}
+
 function isTransient(error: DbError | Error): boolean {
     const status = error instanceof DbError ? error.status : null;
     if (status === 409 || status === 503) return true;
@@ -140,7 +147,7 @@ export class ArcadeClient {
                 body: JSON.stringify(body),
             });
         } catch (error) {
-            throw new DbError(`ArcadeDB unreachable: ${(error as Error).message}`, null, null);
+            throw networkError(error);
         }
         const text = await response.text();
         let parsed: any = null;
@@ -160,8 +167,18 @@ export class ArcadeClient {
 
     async databaseExists(): Promise<boolean> {
         const url = this.opts.url.replace('/command/', '/exists/');
-        const response = await fetch(url, { headers: { authorization: this.auth } });
-        if (!response.ok) throw new DbError('Error on database check', response.status, null);
+        let response: Response;
+        try {
+            response = await fetch(url, { headers: { authorization: this.auth } });
+        } catch (error) {
+            throw networkError(error);
+        }
+        if (!response.ok) {
+            const text = await response.text().catch(() => '');
+            let detail: string | null = null;
+            try { detail = JSON.parse(text)?.detail || null; } catch { detail = text.slice(0, 200) || null; }
+            throw new DbError(`Error on database check: response code ${response.status}`, response.status, detail);
+        }
         const body = await response.json() as { result: boolean };
         return Boolean(body.result);
     }

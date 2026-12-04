@@ -197,7 +197,7 @@ export class NodesService {
     // ---- processes ---------------------------------------------------------------------
 
     /** The Process node for a single-file job (createProcessNode_queue in the old code). */
-    async createProcess(msg: MessageLike): Promise<any> {
+    async createProcess(msg: MessageLike, pipeline?: { runId: string; attemptId: string }): Promise<any> {
         if (!msg.task) throw new Error('Task not found in message');
         const fileRid = msg.file['@rid'];
         const attrs: Record<string, unknown> = { label: msg.task.name, service: msg.service?.name };
@@ -216,7 +216,14 @@ export class NodesService {
         if (msg.set_process && !attrs.set_process) attrs.set_process = msg.set_process;
         const projectRid = msg.file.project_rid || await this.store.projectRidOf(fileRid);
         if (projectRid) attrs.project_rid = projectRid;
-        const node = await this.store.createVertex('Process', attrs);
+        if (pipeline) {
+            attrs.pipeline_run_id = pipeline.runId;
+            attrs.pipeline_attempt_id = pipeline.attemptId;
+        }
+        const existing = pipeline ? await this.db.first(
+            'SELECT FROM Process WHERE pipeline_attempt_id = :attempt AND project_rid = :project', { attempt: pipeline.attemptId, project: projectRid },
+        ) : null;
+        const node = existing || await this.store.createVertex('Process', attrs);
         node.path = this.layout.processFilesDir(projectRid, node.uuid || node['@rid']);
         if (projectRid) node.project_rid = projectRid;
         node.file_rid = fileRid;

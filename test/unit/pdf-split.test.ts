@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { checkPageRanges, filterSetPages } from '../../src/modules/processing/processing.ts';
+import { checkPageRanges, filterSetPages, ProcessingService } from '../../src/modules/processing/processing.ts';
 import { ResultsService } from '../../src/modules/results/results.ts';
 import { pageInRange, parsePageRange } from '../../src/shared/page-range.ts';
 
@@ -59,6 +59,18 @@ test('a page range of the descriptor is checked and applied to the set files', (
     assert.equal(filterSetPages(def, { params: { pages: '' } }, files).length, 5);
     assert.throws(() => filterSetPages(def, { params: { pages: '9-' } }, files), /No page of the set/);
     assert.equal(filterSetPages({ params_help: { pages: { format: 'page_range' } } }, { params: { pages: '2' } }, files).length, 5);
+});
+
+test('a whole-set job rejects a truncated input instead of publishing a partial job', async () => {
+    const processing: Pick<ProcessingService, 'queueSet'> = Object.assign(Object.create(ProcessingService.prototype), {
+        registry: { get: () => ({ tasks: { 'images-to-pdf': { behaviour: 'whole-set', output: 'file' } } }) },
+        files: {
+            metadata: async () => ({ '@type': 'Set' }),
+            setFiles: async () => ({ files: [{ '@rid': '#12:1' }], limit: 1, file_count: 2 }),
+        },
+        publisher: { publish: async () => assert.fail('Must not publish an incomplete whole-set job') },
+    });
+    await assert.rejects(processing.queueSet('md-pypdf_fs', '#11:1', { id: 'images-to-pdf' }, '#9:1'), /set has 2 files.*at most 1/);
 });
 
 test('the original PDF is removed after the split unless the user keeps it', async () => {

@@ -4,7 +4,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import type { Deps } from './app/deps.ts';
 import { loadConfig } from './config.ts';
-import { ArcadeClient } from './platform/arcade/client.ts';
+import { ArcadeClient, DbError } from './platform/arcade/client.ts';
 import { ensureDatabase, ensureSchema } from './platform/arcade/schema.ts';
 import { registerAuth } from './platform/http/auth.ts';
 import { createServer, registerErrorLogging, staticRoute } from './platform/http/server.ts';
@@ -31,6 +31,9 @@ import { BackgroundDeletes } from './modules/graph/deletes.ts';
 import { miscRoutes } from './modules/misc/routes.ts';
 import { NodesService } from './modules/nodes/nodes.ts';
 import { ProcessingService } from './modules/processing/processing.ts';
+import { PipelineRuns } from './modules/pipelines/runs.ts';
+import { PipelineDefinitions } from './modules/pipelines/definitions.ts';
+import { pipelineRoutes } from './modules/pipelines/routes.ts';
 import { processingRoutes } from './modules/processing/routes.ts';
 import { DeskGraph } from './modules/projects/desk-graph.ts';
 import { ProjectsService } from './modules/projects/projects.ts';
@@ -85,16 +88,24 @@ async function main(): Promise<void> {
     const db = new ArcadeClient({ ...config.db, log: (m) => logger.debug(m) });
     logger.info(`ArcadeDB: ${config.db.url} (${config.db.legacy ? 'legacy 23.x mode' : 'current mode'})`);
     let created = false;
+    const describe = (error: unknown): string => {
+        const e = error as DbError;
+        let text = e.message + (e instanceof DbError && e.detail ? ` (${e.detail})` : '');
+        if (e instanceof DbError && e.status === 403 && !/password/i.test(e.detail || '')) {
+            text += `. DB_USER (${config.db.user}) may not create databases: create ${config.dbName} as root, or use DB_USER=root.`;
+        }
+        return text;
+    };
     for (let attempt = 1; ; attempt += 1) {
         try {
             created = await ensureDatabase(db, (m) => logger.warn(m));
             break;
         } catch (error) {
             if (attempt >= 2) {
-                logger.error(`Could not init database. Is ArcadeDB running at ${config.db.url}? ${(error as Error).message}`);
+                logger.error(`Could not init database at ${config.db.url}: ${describe(error)}`);
                 process.exit(1);
             }
-            logger.warn('Could not reach the database, trying again in 10 seconds...');
+            logger.warn(`Could not init database, trying again in 10 seconds... ${describe(error)}`);
             await new Promise((r) => setTimeout(r, 10000));
         }
     }
@@ -125,6 +136,7 @@ async function main(): Promise<void> {
     const secrets = new SecretVault({ idleMs: config.secretIdleMinutes * 60_000 });
     secrets.start();
     const processing = new ProcessingService({ db, store, layout, access, nodes, files, registry, publisher, batches, sse, solr, tokenBudget, secrets, apiUrl: config.apiUrl, log: (m) => logger.error(m) });
+    const pipelineRuns = config.pipelinesEnabled ? new PipelineRuns(queue, (run) => processing.preparePipelineStep(run)) : null;
     tags.setTagSync((fileRid, userRid, fields) => processing.syncTags(fileRid, userRid, fields));
     // Links made before TagLink.project_rid existed get their desk in the background.
     tags.backfillLinkProjects((m) => logger.info(m)).catch((error) => logger.error(`TagLink desk backfill failed: ${(error as Error).message}`));
@@ -184,6 +196,7 @@ async function main(): Promise<void> {
         ...setRoutes(deps),
         ...graphRoutes(deps),
         ...processingRoutes(deps),
+        ...(pipelineRuns ? pipelineRoutes({ runs: pipelineRuns, definitions: new PipelineDefinitions(queue), access, db, processing }) : []),
         ...resultRoutes(deps),
         ...semanticRoutes(deps),
         ...serviceRoutes(deps),
@@ -192,10 +205,33 @@ async function main(): Promise<void> {
     await server.start();
     logger.info(`MessyDesk running at: ${server.info.uri}`);
 
+    let pipelineCycle: Promise<void> | null = null;
+    const reconcilePipelines = () => {
+        if (!pipelineRuns || pipelineCycle) return;
+        pipelineCycle = (async () => {
+            for (const id of pipelineRuns.activeIds()) {
+                try {
+                    const before = pipelineRuns.get(id);
+                    const after = await pipelineRuns.reconcile(id);
+                    if (before && after && (before.attemptId !== after.attemptId || before.status !== after.status)) {
+                        sse.send(after.userRid, { command: 'pipeline_run_updated', project: after.projectRid, run: after.id });
+                    }
+                } catch (error) {
+                    logger.error(`Pipeline reconciliation failed for ${id}: ${(error as Error).message}`);
+                }
+            }
+        })().catch((error) => logger.error(`Could not list active pipeline runs: ${(error as Error).message}`))
+            .then(() => { pipelineCycle = null; });
+    };
+    const pipelineTimer = pipelineRuns ? setInterval(reconcilePipelines, 1000) : null;
+    reconcilePipelines();
+
     const shutdown = async () => {
         logger.info('Shutting down');
+        if (pipelineTimer) clearInterval(pipelineTimer);
         sse.closeAll();
         await server.stop({ timeout: 5000 });
+        await pipelineCycle;
         await processing.idle();
         await deletes.idle();
         await nodes.flushAllManifests();

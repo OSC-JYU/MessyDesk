@@ -53,7 +53,7 @@ export class DeskGraph {
         let record = null;
         try {
             record = await this.db.firstByRid(
-                '@rid AS rid, @type AS node_type, label, task, service, service_id, info, description, params_summary',
+                '@rid AS rid, @type AS node_type, label, task, service, service_id, info, description, params_summary, pipeline_run_id, pipeline_attempt_id',
                 toRid(rid), "@type IN ['Process', 'SetProcess']",
             );
         } catch {
@@ -90,6 +90,8 @@ export class DeskGraph {
             if (vp.service) data.service = vp.service;
             if (vp.model) data.model = vp.model;
             if (vp.params_summary) data.params_summary = vp.params_summary;
+            if (vp.pipeline_run_id) data.pipeline_run_id = vp.pipeline_run_id;
+            if (vp.pipeline_attempt_id) data.pipeline_attempt_id = vp.pipeline_attempt_id;
             if (vp._file_removed) data._file_removed = true;
             if (v.t !== 'Process' && vp.path) data.image = path.join('/api/thumbnails', path.dirname(vp.path));
             nodes.push({ data });
@@ -120,6 +122,8 @@ export class DeskGraph {
                             task: meta?.task || ep.task,
                             info: meta?.info || meta?.description,
                             params_summary: meta?.params_summary,
+                            pipeline_run_id: meta?.pipeline_run_id,
+                            pipeline_attempt_id: meta?.pipeline_attempt_id,
                         },
                     });
                     nodeIds.add(processRid);

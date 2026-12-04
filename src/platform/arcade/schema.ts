@@ -52,6 +52,7 @@ const PROPERTIES = [
     'CREATE PROPERTY DERIVED_FROM.process_rid IF NOT EXISTS STRING',
     'CREATE PROPERTY Process.set_process IF NOT EXISTS STRING',
     'CREATE PROPERTY Process.project_rid IF NOT EXISTS STRING',
+    'CREATE PROPERTY Process.pipeline_attempt_id IF NOT EXISTS STRING',
     'CREATE PROPERTY SetProcess.project_rid IF NOT EXISTS STRING',
     'CREATE PROPERTY User.id IF NOT EXISTS STRING',
     'CREATE PROPERTY TagLink.project_rid IF NOT EXISTS STRING',
@@ -87,6 +88,7 @@ const INDEXES: Array<[string, string, 'UNIQUE' | 'NOTUNIQUE']> = [
     ['DERIVED_FROM', 'process_rid', 'NOTUNIQUE'],
     ['Process', 'set_process', 'NOTUNIQUE'],
     ['Process', 'project_rid', 'NOTUNIQUE'],
+    ['Process', 'pipeline_attempt_id', 'NOTUNIQUE'],
     ['SetProcess', 'project_rid', 'NOTUNIQUE'],
     ['User', 'id', 'NOTUNIQUE'],
     // Tags (perf/results/tags.md): a user's tags sorted by label (/api/tags 1.2 s -> 0.14 s at
@@ -118,17 +120,26 @@ async function quietly(fn: () => Promise<unknown>, log: (m: string) => void, lab
     }
 }
 
-/** Creates the database when missing. Returns true when it was created now. */
+/**
+ * Creates the database when missing. Returns true when it was created now. The creation-time
+ * properties are also applied to an existing but empty database (created by hand, e.g. when
+ * DB_USER is not allowed to create databases).
+ */
 export async function ensureDatabase(db: ArcadeClient, log: (m: string) => void): Promise<boolean> {
-    if (await db.databaseExists()) return false;
-    await db.createDatabase();
+    const exists = await db.databaseExists();
+    if (exists) {
+        const types = await db.first<{ n: number }>('SELECT count(*) AS n FROM schema:types');
+        if (Number(types?.n) > 0) return false;
+    } else {
+        await db.createDatabase();
+    }
     for (const statement of createdProperties(db.legacy)) {
         // Types must exist before their properties.
         const type = statement.split(' ')[2].split('.')[0];
         await quietly(() => db.sql(`CREATE VERTEX TYPE ${type} IF NOT EXISTS BUCKETS ${BUCKETS}`, undefined, { quiet: true }), log, type);
         await quietly(() => db.sql(statement, undefined, { quiet: true }), log, statement);
     }
-    return true;
+    return !exists;
 }
 
 export async function ensureSchema(db: ArcadeClient, log: (m: string) => void): Promise<void> {

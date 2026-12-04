@@ -1,8 +1,9 @@
 import Boom from '@hapi/boom';
-import type { ServerRoute } from '@hapi/hapi';
+import type { Request, ServerRoute } from '@hapi/hapi';
 import fsp from 'node:fs/promises';
 import type { Deps } from '../../app/deps.ts';
 import { SEMANTIC_ROLE } from '../semantic/semantic.ts';
+import type { JobQueue, PipelineOutputClaim } from '../queue/queue.ts';
 
 const SERVICE_ONLY = { strategy: 'service' };
 
@@ -14,8 +15,49 @@ async function parseMessage(part: any): Promise<any> {
     return part;
 }
 
-export function resultRoutes({ results, semantic, logger }: Deps): ServerRoute[] {
+function outputClaim(request: Request, processRid: string): PipelineOutputClaim | null {
+    const { headers } = request;
+    const job = headers['x-md-pipeline-job'];
+    const adapterId = headers['x-md-pipeline-adapter'];
+    const attempt = headers['x-md-pipeline-attempt'];
+    const index = headers['x-md-pipeline-output'];
+    if ([job, adapterId, attempt, index].every((part) => part === undefined)) return null;
+    const [jobId, leaseAttempt, outputIndex] = [job, attempt, index].map((part) =>
+        typeof part === 'string' && /^[1-9]\d*$/.test(part) ? Number(part) : NaN);
+    if (!processRid || typeof adapterId !== 'string' || !adapterId || ![jobId, leaseAttempt, outputIndex].every(Number.isSafeInteger)) {
+        throw Boom.badRequest('Incomplete pipeline result identity');
+    }
+    return { jobId, adapterId, leaseAttempt, processRid, outputIndex };
+}
+
+interface ResultRouteDeps {
+    results: Pick<Deps['results'], 'handleFile' | 'resolveTmpFile' | 'handleDone' | 'handleError' | 'handleMetadata'>;
+    semantic: Pick<Deps['semantic'], 'deliver' | 'fail'>;
+    logger: Pick<Deps['logger'], 'error' | 'warn'>;
+    queue: JobQueue;
+}
+
+export function resultRoutes({ results, semantic, logger, queue }: ResultRouteDeps): ServerRoute[] {
     const filePayload = (maxBytes: number) => ({ maxBytes, output: 'file' as const, parse: true, multipart: { output: 'file' as const } });
+    const saveOutput = async (request: Request, message: any, resolvePath: () => string) => {
+        const processRid = typeof message?.process?.['@rid'] === 'string' ? message.process['@rid'] : '';
+        const claim = outputClaim(request, processRid);
+        if (!claim) {
+            if (processRid && queue.usesPipelineResults(processRid)) throw Boom.badRequest('Missing pipeline result identity');
+            try {
+                await results.handleFile(message, resolvePath());
+            } catch (error) {
+                throw Boom.badData((error as Error).message);
+            }
+            return;
+        }
+        const reservation = queue.reservePipelineOutput(claim);
+        if (reservation === 'duplicate') return;
+        if (reservation === 'pending') throw Boom.conflict('Pipeline output is already being saved');
+        if (reservation === 'stale') throw Boom.notFound('Pipeline job lease does not own this output');
+        const fileRid = await results.handleFile(message, resolvePath(), true);
+        if (!fileRid || !queue.commitPipelineOutput(claim, fileRid)) throw Boom.conflict('Pipeline output did not commit under its job lease');
+    };
     return [
         {
             method: 'POST',
@@ -26,9 +68,10 @@ export function resultRoutes({ results, semantic, logger }: Deps): ServerRoute[]
                 try {
                     const message = await parseMessage(payload.message);
                     if (!payload.message || !payload.content?.path) throw Boom.badData('File processing failed');
-                    await results.handleFile(message, payload.content.path);
+                    await saveOutput(request, message, () => payload.content.path);
                 } catch (error) {
                     logger.error('Result file failed', { error: (error as Error).message, stack: (error as Error).stack });
+                    if (Boom.isBoom(error)) throw error;
                     throw Boom.badData((error as Error).message);
                 }
                 return { success: true, message: 'Files processed successfully' };
@@ -42,9 +85,10 @@ export function resultRoutes({ results, semantic, logger }: Deps): ServerRoute[]
                 const payload = (request.payload || {}) as any;
                 try {
                     const message = await parseMessage(payload.message);
-                    await results.handleFile(message, results.resolveTmpFile(payload, message));
+                    await saveOutput(request, message, () => results.resolveTmpFile(payload, message));
                 } catch (error) {
                     logger.error('Result tmp file failed', { error: (error as Error).message });
+                    if (Boom.isBoom(error)) throw error;
                     throw Boom.badData((error as Error).message);
                 }
                 return { success: true, message: 'Files processed successfully' };

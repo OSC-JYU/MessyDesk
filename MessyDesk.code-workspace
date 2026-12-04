@@ -8,12 +8,6 @@
 		},
 		{
 			"path": "../MD-consumers"
-		},
-		{
-			"path": "../../roihu"
-		},
-		{
-			"path": "../MD-llm"
 		}
 	],
 	"settings": {}

@@ -141,7 +141,22 @@ export class ResultsService {
     }
 
     /** One result file (multipart /files or disk-mode /tmp). */
-    async handleFile(message: any, contentPath: string): Promise<void> {
+    async handleFile(message: any, contentPath: string, pipeline = false): Promise<string | void> {
+        if (pipeline) {
+            if (isThumbnail(message) || isInternalVersioning(message) || message?.role === ROLE.EXIF_ROTATE || message?.output_rid) {
+                throw Boom.badData('A pipeline result must create an output file');
+            }
+            if (isSplitPdfOutput(message)) {
+                if (![false, 'false'].includes(message?.task?.params?.delete_original)) {
+                    throw Boom.badData('A pipeline PDF split must keep its source file');
+                }
+                const failed = message?.response?.failed_pages;
+                if (Array.isArray(failed) && failed.length) {
+                    throw Boom.badData(`Pipeline PDF split could not write ${failed.length} page(s)`);
+                }
+            }
+            return this.handleOutput(message, contentPath, true);
+        }
         if (!contentPath) return this.handleOutput(message, contentPath);
         const isRotate = lower(message?.task?.id) === 'rotate';
         const internalRotate = message?.role === ROLE.EXIF_ROTATE || isInternalVersioning(message);
@@ -218,9 +233,9 @@ export class ResultsService {
         }
     }
 
-    private async handleOutput(message: any, contentPath: string): Promise<void> {
+    private async handleOutput(message: any, contentPath: string, pipeline = false): Promise<string | void> {
         const { store, nodes, batches, sse } = this.d;
-        if (message.output_set) {
+        if (!pipeline && message.output_set) {
             const batchRid = message.set_process || message.process?.['@rid'];
             if (batchRid && STOPPED.includes(lower(BatchState.status(await batches.get(batchRid)) || 'running'))) {
                 // A paused or cancelled batch drops results that still arrive.
@@ -233,7 +248,7 @@ export class ResultsService {
             if (label) message.file.label = label;
         }
         const rootSource = tryRid(message?.root_source_rid || message?.root_source?.['@rid']);
-        if (message.output_set && rootSource && Number(message?.current_file || 0) >= Number(message?.total_files || 0)) {
+        if (!pipeline && message.output_set && rootSource && Number(message?.current_file || 0) >= Number(message?.total_files || 0)) {
             if (await batches.outputFor(message.process['@rid'], rootSource, message.output_set)) return; // a retry of a finished group
         }
         // Only the splitter makes `pdf` (one page); any other PDF output is an original.
@@ -293,6 +308,13 @@ export class ResultsService {
             await store.setAttributes(fileNode['@rid'], patch);
         }
         if (Number.isFinite(Number(message?.file?.page_number))) await store.setAttribute(fileNode['@rid'], 'page_number', Number(message.file.page_number));
+        if (pipeline) {
+            const process = await store.getNode(processRid);
+            await store.setAttributes(fileNode['@rid'], {
+                pipeline_run_id: process.pipeline_run_id,
+                pipeline_attempt_id: process.pipeline_attempt_id,
+            });
+        }
         if (message.file.forward) await store.setAttribute(fileNode['@rid'], 'forward', message.file.forward);
         if (message.response) {
             if (message.response.time) await store.setAttribute(processRid, 'time', message.response.time);
@@ -307,9 +329,10 @@ export class ResultsService {
         if (!refRid && splitOutput) {
             await this.reportFailedPages(message, processRid);
             if (this.d.registry.hasActiveConsumer(SERVICE.POPPLER)) await this.d.thumbnails.forSplitPage(fileNode, message);
-            if (Number(message?.file_count || 0) >= Number(message?.file_total || 0)) await this.finishSplit(message);
+            if (!pipeline && Number(message?.file_count || 0) >= Number(message?.file_total || 0)) await this.finishSplit(message);
         }
-        if (message.userId) await this.notifyOutput(message, fileNode, processRid);
+        if (!pipeline && message.userId) await this.notifyOutput(message, fileNode, processRid);
+        return fileNode['@rid'];
     }
 
     /**
