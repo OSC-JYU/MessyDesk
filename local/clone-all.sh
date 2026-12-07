@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Clones the repositories compose.yaml builds from, next to this repository (../..).
-# Repositories that already exist are left alone.
+# Existing checkouts are updated from their configured upstream (fast-forward only).
 #   ./clone-all.sh          base repositories
 #   ./clone-all.sh --all    also MD-gensim and MD-Gliner2 (the optional compose profiles)
 set -u
@@ -17,17 +17,24 @@ repos=("${BASE[@]}")
 parent="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 failed=()
 for repo in "${repos[@]}"; do
-  if [ -d "$parent/$repo" ]; then
-    echo "ok       $repo (already there)"
-  elif git clone --quiet "https://github.com/OSC-JYU/$repo.git" "$parent/$repo"; then
+  dir="$parent/$repo"
+  if [ -d "$dir" ]; then
+    if ! root="$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)" ||
+       [ "$root" != "$(cd "$dir" && pwd -P)" ]; then
+      echo "Not a Git checkout: $dir" >&2
+    elif git -C "$dir" pull --quiet --ff-only; then
+      echo "updated  $repo"
+      continue
+    fi
+  elif git clone --quiet "https://github.com/OSC-JYU/$repo.git" "$dir"; then
     echo "cloned   $repo"
-  else
-    echo "FAILED   $repo"
-    failed+=("$repo")
+    continue
   fi
+  echo "FAILED   $repo" >&2
+  failed+=("$repo")
 done
 
 if [ ${#failed[@]} -gt 0 ]; then
-  echo "Could not clone: ${failed[*]}" >&2
+  echo "Could not clone or update: ${failed[*]}" >&2
   exit 1
 fi

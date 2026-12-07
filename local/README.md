@@ -13,6 +13,9 @@ cd MessyDesk/local
 ./clone-all.sh              # add --all for MD-gensim and MD-Gliner2 (the optional profiles)
 ```
 
+Rerun `./clone-all.sh` to clone missing repositories and fast-forward existing checkouts
+from their configured upstream. Diverged branches are reported and left unmerged.
+
 Then:
 
 ```bash

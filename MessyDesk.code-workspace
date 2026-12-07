@@ -8,6 +8,9 @@
 		},
 		{
 			"path": "../MD-consumers"
+		},
+		{
+			"path": "../MD-pypdf_fs"
 		}
 	],
 	"settings": {}
