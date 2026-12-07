@@ -157,7 +157,7 @@ async function main(): Promise<void> {
         tags,
         ner,
         filters,
-        rois: new RoisService(db, store, access, graph, tags),
+        rois: new RoisService(db, store, access, graph, tags, files),
         prompts: new PromptsService(db),
         serviceGroups: new ServiceGroupsService(db, store, registry, config.dataDir),
         tokenBudget,

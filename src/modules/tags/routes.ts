@@ -111,6 +111,7 @@ export function tagRoutes({ tags, ner, filters, prompts, rois, serviceGroups, to
         // ---- regions of interest ----------------------------------------------------------
         { method: 'GET', path: '/api/images/{rid}/sets/{set_rid}/rois', handler: (r) => rois.read(r.params.rid, r.params.set_rid, currentUser(r).rid) },
         { method: 'POST', path: '/api/images/{rid}/sets/{set_rid}/rois', handler: (r) => rois.save(r.params.rid, r.params.set_rid, r.payload, currentUser(r).rid) },
+        { method: 'POST', path: '/api/images/{rid}/sets/{set_rid}/rois/copy', handler: (r) => rois.copy(r.params.rid, r.params.set_rid, (r.payload as { selection?: unknown } | null)?.selection, currentUser(r).rid) },
         { method: 'PUT', path: '/api/images/{rid}/sets/{set_rid}/rois/{roi_rid}', handler: (r) => rois.update(r.params.roi_rid, r.payload, currentUser(r).rid) },
         { method: 'DELETE', path: '/api/images/{rid}/sets/{set_rid}/rois/{roi_rid}', handler: (r) => rois.remove(r.params.rid, r.params.set_rid, r.params.roi_rid, currentUser(r).rid) },
 
