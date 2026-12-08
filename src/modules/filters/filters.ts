@@ -46,6 +46,7 @@ export class FiltersService {
     async apply(filterId: string, nodeRid: string, userRid: string, params: any = {}): Promise<any> {
         const owned = await this.access.findOwned(nodeRid, userRid);
         if (!this.filters[filterId] || !owned) throw Boom.badRequest(`Filter or file not found: ${filterId} ${nodeRid}`);
+        await this.access.requireEditableProject(owned.projectRid, userRid);
         if (filterId === SET_FILTER) return this.tagFilterSet(owned.node, owned.projectRid, userRid, params);
         const project = owned.projectRid;
         const process = await this.store.createVertex('Process', { filter_id: filterId, label: 'Draw regions' });

@@ -144,7 +144,7 @@ export class SemanticSearch {
     /** The user's vector and similarity indexes, for the Search tab. */
     async indexes(userRid: string): Promise<IndexInfo[]> {
         const projects = await this.d.db.rows(
-            'MATCH {type:User, as:user, where:(@rid = :user)}<-HAS_OWNER-{type:Project, as:project} RETURN project.@rid AS rid, project.label AS label',
+            'MATCH {type:User, as:user, where:(@rid = :user)}<-HAS_MEMBER-{type:Project, as:project} RETURN project.@rid AS rid, project.label AS label',
             { user: toRid(userRid) },
         );
         if (!projects.length) return [];

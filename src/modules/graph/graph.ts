@@ -37,7 +37,7 @@ export class GraphService {
 
     /** Sets one editable attribute of an owned node; `null` removes it. */
     async setAttribute(rid: string, data: { key?: string; value?: unknown }, userRid: string): Promise<{ nodes: []; edges: [] }> {
-        if (!(await this.access.canRead(rid, userRid))) throw Boom.badRequest('You are not the owner of this file');
+        if (!(await this.access.canEdit(rid, userRid))) throw Boom.notFound('Node not found');
         if (!data?.key || !EDITABLE_ATTRIBUTES.includes(data.key)) throw Boom.badRequest('Invalid data');
         if (data.value === null) await this.store.removeAttribute(rid, data.key);
         else await this.store.setAttribute(rid, data.key, data.value);
@@ -77,7 +77,7 @@ export class GraphService {
 
     private async requireOwnedEdge(rid: string, userRid: string): Promise<void> {
         const ends = await this.edgeEnds(rid);
-        if (!ends || !(await this.access.canRead(ends.out, userRid)) || !(await this.access.canRead(ends.in, userRid))) {
+        if (!ends || !(await this.access.canEdit(ends.out, userRid)) || !(await this.access.canEdit(ends.in, userRid))) {
             throw Boom.notFound('Edge not found');
         }
     }
@@ -116,7 +116,7 @@ export class GraphService {
     /** `checked`: the caller already checked access (background deletes hide the node first). */
     async deleteNode(rid: string, userRid: string, checked = false): Promise<{ path: string | null; deleted: number }> {
         const root = toRid(rid);
-        if (!checked && !(await this.access.canRead(root, userRid))) throw Boom.notFound('Node not found');
+        if (!checked && !(await this.access.canEdit(root, userRid))) throw Boom.notFound('Node not found');
         const queue: string[] = [root];
         const visited = new Set<string>();
         const toDelete = new Set<string>();

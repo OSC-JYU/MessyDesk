@@ -236,6 +236,7 @@ export class ProcessingService {
         this.requireKey(service, apiKey);
         const file = await this.files.metadata(fileRid, userRid);
         if (!file) throw Boom.badRequest('Target file not found: ' + fileRid);
+        await this.access.requireEditableProject(file.project_rid, userRid);
 
         const task = this.prepareTask(service, payload, true);
         await this.budget?.apply(service, task, userRid);
@@ -326,6 +327,7 @@ export class ProcessingService {
         await this.budget?.apply(service, task, userRid);
         const set = await this.files.metadata(rid, userRid);
         if (!set || set['@type'] !== 'Set') throw Boom.notFound('Set not found');
+        await this.access.requireEditableProject(set.project_rid, userRid);
         const listing = await this.files.setFiles(rid, userRid, { limit: 10000 });
         const files = filterSetPages(service.tasks?.[task.id], task, listing.files);
         const behaviour = resolveBehaviour(service, task);
@@ -550,6 +552,7 @@ export class ProcessingService {
         if (!service.tasks?.[task.id]) throw Boom.badRequest('Task not found in service: ' + task.id);
         const source = await this.files.metadata(rid, userRid);
         if (!source || source['@type'] !== 'Source') throw Boom.notFound('Source not found');
+        await this.access.requireEditableProject(source.project_rid, userRid);
         task.params = { ...(task.params || {}), url: source.url };
         const attrs: Record<string, unknown> = { label: topic, path: '', service: service.name, project_rid: source.project_rid };
         if (payload?.info) attrs.info = payload.info;
@@ -577,7 +580,7 @@ export class ProcessingService {
 
     /** POST /api/projects/{rid}/sources: creates the Source and asks its service to initialise it. */
     async createSource(projectRid: string, data: any, userRid: string): Promise<any> {
-        if (!(await this.access.isProjectOwner(projectRid, userRid))) throw Boom.badRequest('Source creation failed! Project not found!');
+        await this.access.requireEditableProject(projectRid, userRid);
         const project = toRid(projectRid);
         const source = await this.store.createVertex('Source', { ...data, status: 'initing...', project_rid: project });
         source.path = this.layout.sourceDir(project, source.uuid || source['@rid']);
@@ -673,7 +676,7 @@ export class ProcessingService {
     /** POST /api/projects/{rid}/reindex-search: drops the desk's search docs and re-queues indexing. */
     async reindexProject(projectRid: string, userRid: string, reindexTags: (fileRid: string) => Promise<unknown>, reindexRoi?: () => Promise<unknown>): Promise<any> {
         const project = toRid(projectRid);
-        if (!(await this.access.isProjectOwner(project, userRid))) throw Boom.forbidden('Project not found or access denied');
+        await this.access.requireEditableProject(project, userRid);
         const service = this.registry.get(SERVICE.SOLR);
         if (!service?.tasks?.index) throw Boom.badRequest('md-solr index task is not available');
         await this.solr.dropProjectIndex(userRid, project);

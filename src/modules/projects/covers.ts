@@ -106,7 +106,8 @@ export class ProjectCovers {
 
     /** The uploaded cover image, for GET /api/projects/{rid}/cover. */
     async uploaded(projectRid: string, userRid: string): Promise<{ file: string; type: string } | null> {
-        const rid = await this.owned(projectRid, userRid);
+        const rid = toRid(projectRid);
+        if (!await this.access.projectRole(rid, userRid)) throw Boom.notFound('Project not found');
         const project = await this.db.firstByRid<any>('cover_upload', rid, "@type = 'Project'");
         const name = project?.cover_upload;
         if (!name || !COVER_FILE.test(name)) return null;
@@ -135,7 +136,7 @@ export class ProjectCovers {
 
     private async owned(projectRid: string, userRid: string): Promise<string> {
         const rid = toRid(projectRid);
-        if (!(await this.access.isProjectOwner(rid, userRid))) throw Boom.notFound('Project not found');
+        await this.access.requireEditableProject(rid, userRid);
         return rid;
     }
 

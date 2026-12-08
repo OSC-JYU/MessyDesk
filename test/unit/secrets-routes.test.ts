@@ -30,7 +30,8 @@ async function setup() {
     const vault = new SecretVault({ idleMs: 60_000 });
     const service = { id: TOPIC, external_tasks: 'prompts', api_key_source: 'user', models: { m: { name: 'M' } }, tasks: {} };
     const processing = new ProcessingService({
-        db: {} as any, store: {} as any, layout: {} as any, access: {} as any, secrets: vault,
+        db: {} as any, store: {} as any, layout: {} as any,
+        access: { requireEditableProject: async () => 'editor' } as any, secrets: vault,
         files: { metadata: async () => ({ '@rid': '#12:3', label: 'a.txt', type: 'text', extension: 'txt' }) } as any,
         nodes: { createProcess: async () => ({ '@rid': '#5:7', path: path.join(dir, 'process', 'out') }) } as any,
         registry: { get: () => service } as any,

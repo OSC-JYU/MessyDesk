@@ -10,7 +10,9 @@ the old `MessyDesk` backend, so MessyDesk-UI and MD-consumers work against it un
 To try the whole thing (backend, UI and the base services) in containers, see
 [local/README.md](local/README.md).
 
-For backend development: needs Node.js >= 22.5, ArcadeDB and Solr (`docker compose up -d` starts both).
+For backend development, install Node.js >= 22.5 and start ArcadeDB and Solr from the repository
+root with `docker compose -f local/compose.yaml up -d arcadedb solr solr-init`. Before running it,
+copy `local/.env.example` to `local/.env` and set `DB_PASSWORD` and `SERVICE_TOKEN`.
 
 ```bash
 npm install

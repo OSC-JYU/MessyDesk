@@ -41,6 +41,7 @@ export class SetMerge {
         for (const rid of rids) {
             const owned = await this.access.findOwned(rid, userRid);
             if (!owned || owned.node['@type'] !== 'Set') throw Boom.badRequest(`Set not found: ${rid}`);
+            await this.access.requireEditableProject(owned.projectRid, userRid);
             if (['search', 'roi-set'].includes(String(owned.node.type || '').toLowerCase())) throw Boom.badRequest(`"${owned.node.label || rid}" is not a set of files and cannot be merged`);
             if (project && project !== owned.projectRid) throw Boom.badRequest('Sets of different desks cannot be merged');
             project = owned.projectRid;

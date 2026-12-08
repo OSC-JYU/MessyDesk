@@ -36,7 +36,10 @@ export class BackgroundDeletes {
     async start(rid: string, userRid: string): Promise<void> {
         const target = toRid(rid);
         // A node already being deleted is gone for the user too (access hides `_deleting`).
-        if (!(await this.access.canRead(target, userRid))) throw Boom.notFound('Node not found');
+        const owned = await this.access.findOwned(target, userRid);
+        if (!owned || (owned.node['@type'] === 'Project' ? owned.role !== 'owner' : !['owner', 'editor'].includes(owned.role))) {
+            throw Boom.notFound('Node not found');
+        }
         if (this.running.has(target)) return;
         await this.store.setAttribute(target, '_deleting', true);
         this.queue.addPendingDelete(target, userRid);

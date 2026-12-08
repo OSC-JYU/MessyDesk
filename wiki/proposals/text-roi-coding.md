@@ -181,8 +181,8 @@ coder**, and each coder can open only their own set and code in it. The ROI set 
 codes apart (see `roi_set` on the tag links), so it is also the unit of access. The coders' work can then be
 compared (inter-coder agreement) by the analysis service.
 
-This depends on **multi-user desks**, which do not exist yet and need their own plan (a TODO ticket; this
-section only states what coding needs from it).
+This depends on **multi-user desks**; see the separate [desk sharing proposal](desk-sharing.md).
+This section only states what coding needs from it.
 
 ### What exists
 
@@ -235,10 +235,10 @@ Everything else answers 404 for a coder, as for strangers today.
 
 ### Sharing desks (out of scope here)
 
-Inviting users (by account, since login is through the existing auth), accepting an invite, removing a
-member, and what a member who is not a coder may do (the `viewer`/`editor` roles) belong to the multi-user
-plan. Coding only fixes the requirements above so that the two plans fit: roles on the Project, a grant on a
-single node, and the user recorded on data.
+Adding users by account, removing a member, and what a member who is not a coder may do (the
+`viewer`/`editor` roles) belong to the [desk sharing proposal](desk-sharing.md). Coding only fixes the
+requirements above so that the two designs fit: roles on the Project, a grant on a single node, and the
+user recorded on data.
 
 ### Consequences for other parts of this plan
 
@@ -327,7 +327,7 @@ useful), then 5.
 4. **Browsing.** Coded segments in the tag view, filter semantics, cards, Solr fields.
 5. **Merge.** Tag merge in the tag admin, with the warnings above.
 6. **Machine import.** `ner.json` to coding set.
-7. **Multi-user desks** (own plan, prerequisite for coders): roles on the Project, grants on a node, the
+7. **Multi-user desks** (see [desk sharing proposal](desk-sharing.md), prerequisite for coders): roles on the Project, grants on a node, the
    coder's restricted routes and home page. Then: owner tools to create a coding set per coder, progress, lock.
 8. **Export and analysis.** Export endpoint and format doc, then the first analysis service (new repository
    `MD-coding-analysis`, following the service conversion guide).

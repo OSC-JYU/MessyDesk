@@ -85,6 +85,7 @@ export class RoisService {
         const set = rid(setParam);
         const owned = await this.access.findOwned(image, userRid);
         if (!owned) throw Boom.notFound('Image not found: ' + image);
+        await this.access.requireEditableProject(owned.projectRid, userRid);
         return this.writeInOrder(image, set, async () =>
             this.saveRegions(image, set, owned, await this.roiOf(image, set), data, userRid),
         );
@@ -121,6 +122,7 @@ export class RoisService {
         const set = rid(setParam);
         const source = await this.access.requireOwned(image, userRid, 'Image');
         const roiSet = await this.access.requireOwned(set, userRid, 'Region set');
+        await this.access.requireEditableProject(source.projectRid, userRid);
         const input = tryRid(source.node.set);
         if (source.node.type !== 'image' || roiSet.node.type !== 'roi-set' || source.projectRid !== roiSet.projectRid ||
             !input || !(await this.db.edgesOf('out', 'DERIVED_FROM', [set])).some((edge) => String(edge.source) === input)) {
@@ -181,6 +183,7 @@ export class RoisService {
     async update(roiParam: string, data: unknown, userRid: string): Promise<any> {
         const owned = await this.access.findOwned(rid(roiParam), userRid);
         if (!owned) throw Boom.notFound('ROI not found: ' + roiParam);
+        await this.access.requireEditableProject(owned.projectRid, userRid);
         if (!owned.node.path) throw Boom.internal('ROI path not found for node: ' + roiParam);
         const image = await sourceFileOf(this.db, owned.node['@rid'], '@rid AS rid');
         const write = async () => {
@@ -196,6 +199,7 @@ export class RoisService {
         const image = rid(imageParam);
         const set = rid(setParam);
         const roi = rid(roiParam);
+        if (!(await this.access.canEdit(image, userRid))) throw Boom.notFound('Image not found');
         const row = await this.db.first(
             'MATCH {type:File, as:roi, where:(@rid = :roi AND set = :set AND type = "roi.json")}-DERIVED_FROM->{type:File, as:image, where:(@rid = :image)} RETURN roi.@rid AS rid',
             { roi, set, image },

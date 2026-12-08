@@ -19,6 +19,7 @@ function setup(files: any[], sets: Record<string, any> = {}) {
     const layout: any = { processFilesDir: () => '/tmp/md-merge-test/p', setDir: () => '/tmp/md-merge-test/s' };
     const access: any = {
         findOwned: async (rid: string) => (sets[rid] ? { node: sets[rid], projectRid: '#1:0' } : null),
+        requireEditableProject: async () => 'editor',
     };
     const nodes: any = {
         createReferenceFile: async (_p: string, msg: any, ref: string) => refs.push([msg.output_set, ref]),

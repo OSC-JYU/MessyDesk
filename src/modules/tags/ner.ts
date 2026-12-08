@@ -107,7 +107,7 @@ export class NerService {
         const projects = projectRidsFrom(scope);
         const projectClause = projects.length ? ' AND @rid IN :projects' : '';
         const rows = await this.db.rows(
-            `MATCH {type:User, as:user, where:(@rid = :user)}<-HAS_OWNER-{type:Project, as:project, where:(@type = 'Project'${projectClause})}<--{as:file, where:(@type = 'File' AND type = "ner.json"), while:($depth < 40)} RETURN DISTINCT file`,
+            `MATCH {type:User, as:user, where:(@rid = :user)}<-HAS_MEMBER-{type:Project, as:project, where:(@type = 'Project'${projectClause})}<--{as:file, where:(@type = 'File' AND type = "ner.json"), while:($depth < 40)} RETURN DISTINCT file`,
             { user: toRid(userRid), ...(projects.length ? { projects } : {}) },
         );
         let nodes = rows.map((r) => r.file).filter(Boolean);

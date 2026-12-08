@@ -5,7 +5,7 @@ import path from 'node:path';
 import type { Deps } from './app/deps.ts';
 import { loadConfig } from './config.ts';
 import { ArcadeClient } from './platform/arcade/client.ts';
-import { ensureDatabase, ensureSchema } from './platform/arcade/schema.ts';
+import { backfillProjectMemberships, ensureDatabase, ensureSchema } from './platform/arcade/schema.ts';
 import { registerAuth } from './platform/http/auth.ts';
 import { createServer, registerErrorLogging, staticRoute } from './platform/http/server.ts';
 import { createLogger } from './platform/logger.ts';
@@ -99,6 +99,7 @@ async function main(): Promise<void> {
         }
     }
     await ensureSchema(db, (m) => logger.warn(m));
+    await backfillProjectMemberships(db);
 
     const layout = new DataLayout(config.dataDir);
     const store = new GraphStore(db);

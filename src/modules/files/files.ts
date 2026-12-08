@@ -82,7 +82,7 @@ export class FilesService {
     // ---- upload ------------------------------------------------------------------------
 
     async upload(projectRid: string, setParam: string | undefined, parts: UploadPart[], userRid: string, opts: UploadOptions): Promise<any> {
-        if (!(await this.access.isProjectOwner(projectRid, userRid))) throw Boom.notFound('Project not found');
+        await this.access.requireEditableProject(projectRid, userRid);
         const project = toRid(projectRid);
         if (!parts.length) throw Boom.badRequest('No file uploaded');
         if (parts.length > 1 && !setParam) throw Boom.badRequest('Multiple file upload is only supported when uploading into a Set');
@@ -194,6 +194,7 @@ export class FilesService {
      * text-like files). The first edit keeps the original as <path>.original for revert.
      */
     async createVersion(fileRid: string, payload: any, userRid: string): Promise<any> {
+        if (!(await this.access.canEdit(fileRid, userRid))) throw Boom.notFound('File not found');
         const file = await this.metadata(fileRid, userRid);
         if (!file || file['@type'] !== 'File') throw Boom.notFound('File not found');
         const managed = this.managedPath(file.path);
@@ -261,6 +262,7 @@ export class FilesService {
     }
 
     async revert(fileRid: string, userRid: string): Promise<any> {
+        if (!(await this.access.canEdit(fileRid, userRid))) throw Boom.notFound('File not found');
         const file = await this.metadata(fileRid, userRid);
         if (!file || file['@type'] !== 'File') throw Boom.notFound('File not found');
         const managed = this.managedPath(file.path);
@@ -366,6 +368,7 @@ export class FilesService {
     /** Re-queues thumbnails for every image and PDF of a set. */
     async requeueSetThumbnails(setRid: string, userRid: string, pageSize: number): Promise<any> {
         const rid = toRid(setRid);
+        if (!(await this.access.canEdit(rid, userRid))) throw Boom.notFound('Set not found');
         let skip = 0;
         let total = 0;
         let queued = 0;

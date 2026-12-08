@@ -151,9 +151,13 @@ export class TagsService {
     // ---- entities ------------------------------------------------------------------------
 
     /** Filters shared by the tag lists: desks, who made the tag, and a label search. */
-    private entityFilter(userRid: string, options: EntityListOptions): { where: string; params: Record<string, unknown> } {
-        const clauses = ["@type = 'Entity'", 'owner = :owner'];
-        const params: Record<string, unknown> = { owner: userRid };
+    private entityFilter(userRid: string, options: EntityListOptions, scopedToProjects = false): { where: string; params: Record<string, unknown> } {
+        const clauses = ["@type = 'Entity'"];
+        const params: Record<string, unknown> = {};
+        if (!scopedToProjects) {
+            clauses.push('owner = :owner');
+            params.owner = userRid;
+        }
         if (options.created_by === 'user' || options.created_by === 'machine') {
             clauses.push('created_by = :createdBy');
             params.createdBy = options.created_by;
@@ -171,10 +175,16 @@ export class TagsService {
     }
 
     /** Entities of the given desks: human tags of their vocabulary and entities linked to their files (both indexed). */
-    private async entityRidsInProjects(userRid: string, projects: string[]): Promise<string[]> {
-        const linked = await this.db.rows('SELECT DISTINCT entity_rid FROM TagLink WHERE project_rid IN :projects AND owner = :owner', { projects, owner: userRid });
-        const vocabulary = await this.db.rows('SELECT DISTINCT entity_rid FROM DeskTag WHERE project_rid IN :projects AND owner = :owner', { projects, owner: userRid });
+    private async entityRidsInProjects(projects: string[]): Promise<string[]> {
+        const linked = await this.db.rows('SELECT DISTINCT entity_rid FROM TagLink WHERE project_rid IN :projects', { projects });
+        const vocabulary = await this.db.rows('SELECT DISTINCT entity_rid FROM DeskTag WHERE project_rid IN :projects', { projects });
         return [...new Set([...linked, ...vocabulary].map((r) => r.entity_rid).filter(Boolean))];
+    }
+
+    private async requireReadableProjects(projects: string[], userRid: string): Promise<void> {
+        for (const project of projects) {
+            if (!await this.access.projectRole(project, userRid)) throw Boom.notFound('Desk not found');
+        }
     }
 
     private async inDesk(entityRid: string, projectRid: string): Promise<boolean> {
@@ -223,12 +233,13 @@ export class TagsService {
      */
     async groupedEntities(userRid: string, options: EntityListOptions = {}): Promise<Array<{ type: string; count: number; icon: unknown; color: unknown }>> {
         const projects = projectRidsFrom(options);
-        const { where, params } = this.entityFilter(userRid, { ...options, type: undefined });
+        await this.requireReadableProjects(projects, userRid);
+        const { where, params } = this.entityFilter(userRid, { ...options, type: undefined }, projects.length > 0);
         let counts: Array<{ type: string; count: number }>;
         if (!projects.length) {
             counts = await this.db.rows(`SELECT type, count(*) AS count FROM Entity WHERE ${where.replace("@type = 'Entity' AND ", '')} GROUP BY type`, params);
         } else {
-            const entities = await this.db.rowsByRids<{ type: string }>('type', await this.entityRidsInProjects(userRid, projects), where, params);
+            const entities = await this.db.rowsByRids<{ type: string }>('type', await this.entityRidsInProjects(projects), where, params);
             const byType = new Map<string, number>();
             for (const e of entities) byType.set(e.type, (byType.get(e.type) || 0) + 1);
             counts = [...byType.entries()].map(([type, count]) => ({ type, count }));
@@ -249,7 +260,8 @@ export class TagsService {
         const skip = Math.max(0, Number.parseInt(String(options.skip ?? 0), 10) || 0);
         const limit = Math.min(1000, Math.max(1, Number.parseInt(String(options.limit ?? 200), 10) || 200));
         const projects = projectRidsFrom(options);
-        const { where, params } = this.entityFilter(userRid, { ...options, type });
+        await this.requireReadableProjects(projects, userRid);
+        const { where, params } = this.entityFilter(userRid, { ...options, type }, projects.length > 0);
         const fields = '@rid, @type, label, type, icon, color, created_by, description';
         if (!projects.length) {
             const local = where.replace("@type = 'Entity' AND ", '');
@@ -258,7 +270,7 @@ export class TagsService {
             await this.addDesks(items);
             return { type, total, skip, limit, items };
         }
-        const all = await this.db.rowsByRids(fields, await this.entityRidsInProjects(userRid, projects), where, params);
+        const all = await this.db.rowsByRids(fields, await this.entityRidsInProjects(projects), where, params);
         all.sort((a, b) => (String(a.label ?? '') < String(b.label ?? '') ? -1 : String(a.label ?? '') > String(b.label ?? '') ? 1 : 0));
         const items = all.slice(skip, skip + limit);
         await this.addDesks(items);
@@ -309,8 +321,9 @@ export class TagsService {
         const project = projectRid ? tryRid(projectRid) : null;
         if (projectRid && !project) throw Boom.badRequest('Invalid project_rid');
         if (!project) return this.db.sql('SELECT @rid AS rid, label, type, icon, color, description FROM Entity WHERE owner = :owner AND type = "Tag" ORDER BY label', { owner: userRid });
+        await this.requireReadableProjects([project], userRid);
         const rids = await this.deskEntityRids(project, userRid);
-        const rows = await this.db.rowsByRids('@rid AS rid, label, type, icon, color, description', rids, '@type = \'Entity\' AND owner = :owner AND type = "Tag"', { owner: userRid });
+        const rows = await this.db.rowsByRids('@rid AS rid, label, type, icon, color, description', rids, '@type = \'Entity\' AND type = "Tag"');
         rows.sort((a, b) => String(a.label ?? '').localeCompare(String(b.label ?? '')));
         return { result: rows } as ArcadeEnvelope;
     }
@@ -322,15 +335,20 @@ export class TagsService {
 
     /** The entities in a desk's vocabulary (human tags). */
     private async deskEntityRids(projectRid: string, userRid: string): Promise<string[]> {
-        const rows = await this.db.rows('SELECT DISTINCT entity_rid FROM DeskTag WHERE project_rid = :p AND owner = :owner', { p: toRid(projectRid), owner: userRid });
+        await this.requireReadableProjects([projectRid], userRid);
+        const rows = await this.db.rows('SELECT DISTINCT entity_rid FROM DeskTag WHERE project_rid = :p', { p: toRid(projectRid) });
         return rows.map((r) => r.entity_rid).filter(Boolean);
     }
 
     /** The human tag with this type and label in the desk's vocabulary. */
     private async findHumanInDesk(type: string, label: string, userRid: string, projectRid: string): Promise<any | null> {
-        const rows = await this.db.rows('SELECT FROM Entity WHERE type = :type AND label = :label AND owner = :owner AND created_by = "user"', { type, label, owner: userRid });
-        for (const row of rows) if (await this.inDesk(row['@rid'], projectRid)) return row;
-        return null;
+        const rids = await this.deskEntityRids(projectRid, userRid);
+        return (await this.db.rowsByRids<any>(
+            '@rid, type, label, owner, created_by',
+            rids,
+            "@type = 'Entity' AND type = :type AND label = :label AND created_by = 'user'",
+            { type, label },
+        ))[0] || null;
     }
 
     /** What a desk calls this tag: its own human tag, else the user's machine tag. */
@@ -366,6 +384,7 @@ export class TagsService {
         const target = toRid(targetRid);
         const owned = await this.access.findOwned(target, userRid);
         if (!owned) return [];
+        await this.access.requireEditableProject(owned.projectRid, userRid);
         const created = [];
         for (const item of list) {
             if (!(await this.hasType(item?.type, userRid))) continue;
@@ -393,8 +412,8 @@ export class TagsService {
         const fileRids = [...new Set([...members, ...actual.values()])];
         // A file can have several links to one tag (by hand and by different models): count files.
         const pairs = await this.db.rows(
-            'SELECT DISTINCT entity_rid, target_rid FROM TagLink WHERE target_rid IN :files AND region_id IS NULL AND owner = :owner',
-            { files: fileRids, owner: userRid },
+            'SELECT DISTINCT entity_rid, target_rid FROM TagLink WHERE target_rid IN :files AND region_id IS NULL',
+            { files: fileRids },
         );
         const byTarget = new Map<string, Set<string>>();
         for (const p of pairs) {
@@ -409,7 +428,7 @@ export class TagsService {
         }
         const links = [...counts.entries()].map(([entity_rid, count]) => ({ entity_rid, count }));
         if (!links.length) return [];
-        const entities = await this.db.rowsByRids('@rid AS rid, label, type, icon, color', links.map((l) => l.entity_rid), "@type = 'Entity' AND owner = :owner", { owner: userRid });
+        const entities = await this.db.rowsByRids('@rid AS rid, label, type, icon, color', links.map((l) => l.entity_rid), "@type = 'Entity'");
         const byRid = new Map(entities.map((e) => [e.rid, e]));
         return links
             .map((l) => {
@@ -425,15 +444,15 @@ export class TagsService {
      * links and checks the others against those targets only, so a popular tag does not make it slow.
      */
     private async filesWithAll(entityRids: string[], desk: string, params: Record<string, unknown>): Promise<string[]> {
-        const counts = await this.db.rows(`SELECT entity_rid, count(*) AS count FROM TagLink WHERE entity_rid IN :entities AND owner = :owner${desk} GROUP BY entity_rid`, { ...params, entities: entityRids });
+        const counts = await this.db.rows(`SELECT entity_rid, count(*) AS count FROM TagLink WHERE entity_rid IN :entities${desk} GROUP BY entity_rid`, { ...params, entities: entityRids });
         const byEntity = new Map(counts.map((c) => [c.entity_rid, Number(c.count)]));
         if (entityRids.some((e) => !byEntity.get(e))) return [];
         const [rarest, ...others] = [...entityRids].sort((a, b) => byEntity.get(a)! - byEntity.get(b)!);
-        let targets = (await this.db.rows(`SELECT DISTINCT target_rid FROM TagLink WHERE entity_rid = :e AND owner = :owner${desk}`, { ...params, e: rarest })).map((r) => r.target_rid).filter(Boolean);
+        let targets = (await this.db.rows(`SELECT DISTINCT target_rid FROM TagLink WHERE entity_rid = :e${desk}`, { ...params, e: rarest })).map((r) => r.target_rid).filter(Boolean);
         for (const entity of others) {
             const keep = new Set<string>();
             for (let i = 0; i < targets.length; i += 500) {
-                const rows = await this.db.rows(`SELECT DISTINCT target_rid FROM TagLink WHERE entity_rid = :e AND owner = :owner${desk} AND target_rid IN :chunk`, { ...params, e: entity, chunk: targets.slice(i, i + 500) });
+                const rows = await this.db.rows(`SELECT DISTINCT target_rid FROM TagLink WHERE entity_rid = :e${desk} AND target_rid IN :chunk`, { ...params, e: entity, chunk: targets.slice(i, i + 500) });
                 for (const row of rows) keep.add(row.target_rid);
             }
             targets = targets.filter((t: string) => keep.has(t));
@@ -450,12 +469,14 @@ export class TagsService {
         const entityRids = ridList(entities);
         if (!entityRids.length) return [];
         const projects = projectRidsFrom(options);
+        await this.requireReadableProjects(projects, userRid);
         const all = String(options.match || 'or').toLowerCase() === 'and' && entityRids.length > 1;
         const desk = projects.length ? ' AND project_rid IN :projects' : '';
-        const params = projects.length ? { owner: userRid, projects } : { owner: userRid };
+        const ownerClause = projects.length ? '' : ' AND owner = :owner';
+        const params = projects.length ? { projects } : { owner: userRid };
         const targets = all
-            ? await this.filesWithAll(entityRids, desk, params)
-            : (await this.db.rows(`SELECT DISTINCT target_rid FROM TagLink WHERE entity_rid IN :entities AND owner = :owner${desk}`, { ...params, entities: entityRids })).map((l) => l.target_rid);
+            ? await this.filesWithAll(entityRids, `${ownerClause}${desk}`, params)
+            : (await this.db.rows(`SELECT DISTINCT target_rid FROM TagLink WHERE entity_rid IN :entities${ownerClause}${desk}`, { ...params, entities: entityRids })).map((l) => l.target_rid);
         return [...new Set<string>(targets.filter(Boolean))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
     }
 
@@ -481,10 +502,10 @@ export class TagsService {
 
     /** File-level entities of a node (GET /api/documents/{rid}). */
     async linkedEntities(rid: string, userRid: string): Promise<any[]> {
-        const links = await this.db.rows('SELECT entity_rid, tagged_by, created_by FROM TagLink WHERE target_rid = :target AND region_id IS NULL AND owner = :owner', { target: toRid(rid), owner: userRid });
+        const links = await this.db.rows('SELECT entity_rid, tagged_by, created_by FROM TagLink WHERE target_rid = :target AND region_id IS NULL', { target: toRid(rid) });
         const entityRids = [...new Set(links.map((l) => l.entity_rid).filter(Boolean))];
         if (!entityRids.length) return [];
-        const entities = await this.db.rowsByRids('label, type, @rid AS rid, color, icon', entityRids, "@type = 'Entity' AND owner = :owner", { owner: userRid });
+        const entities = await this.db.rowsByRids('label, type, @rid AS rid, color, icon', entityRids, "@type = 'Entity'");
         // Who attached each tag by hand (machine links are told apart by their run, not their user).
         const names = await this.userNames(links.map((l) => (l.created_by === 'machine' ? null : l.tagged_by)));
         for (const entity of entities) {
@@ -565,12 +586,14 @@ export class TagsService {
         const e = tryRid(entityRid);
         const t = tryRid(targetRid);
         if (!e || !t) return undefined;
-        const entity = await this.db.firstByRid('@rid, created_by', e, "@type = 'Entity' AND owner = :owner", { owner: userRid });
+        const entity = await this.db.firstByRid('@rid, created_by, owner', e, "@type = 'Entity'");
         if (!entity) return undefined;
         const owned = await this.access.findOwned(t, userRid);
         if (!owned) return undefined;
+        if (!await this.access.canEdit(t, userRid)) throw Boom.notFound('Node not found');
         // A human tag can be attached only on desks that have it.
         if (entity.created_by !== 'machine' && !(await this.inDesk(e, owned.projectRid))) return undefined;
+        if (entity.created_by === 'machine' && entity.owner !== userRid) return undefined;
         const linked = await this.createTagLink(e, t, userRid, { ...meta, project_rid: owned.projectRid });
         if (!meta.region_id && !meta.defer_reindex) await this.reindexFileTags(t, userRid);
         return linked;
@@ -593,8 +616,10 @@ export class TagsService {
         const e = tryRid(entityRid);
         const t = tryRid(targetRid);
         if (!e || !t) return undefined;
-        const entity = await this.db.firstByRid('@rid', e, "@type = 'Entity' AND owner = :owner", { owner: userRid });
-        if (!entity) return undefined;
+        const owned = await this.access.findOwned(t, userRid);
+        if (!owned || !await this.access.canEdit(t, userRid)) return undefined;
+        const entity = await this.db.firstByRid('@rid, created_by', e, "@type = 'Entity'");
+        if (!entity || (entity.created_by !== 'machine' && !(await this.inDesk(e, owned.projectRid)))) return undefined;
         const deleted = await this.db.sql('DELETE FROM TagLink WHERE entity_rid = :e AND target_rid = :t AND region_id IS NULL', { e, t });
         await this.reindexFileTags(t, userRid);
         await this.pruneOrphanMachineTag(e);
@@ -639,7 +664,7 @@ export class TagsService {
     /** Recomputes the tag_* search fields of a file from its TagLink rows. Never throws. */
     async reindexFileTags(fileRid: string, userRid: string): Promise<unknown> {
         try {
-            const links = await this.db.rows('SELECT entity_rid, created_by, confidence FROM TagLink WHERE target_rid = :t AND region_id IS NULL AND owner = :owner', { t: toRid(fileRid), owner: userRid });
+            const links = await this.db.rows('SELECT entity_rid, created_by, confidence FROM TagLink WHERE target_rid = :t AND region_id IS NULL', { t: toRid(fileRid) });
             const fields: TagFields = { tag_label: [], tag_rid: [], tag_created_by: [], tag_confidence: [] };
             if (links.length) {
                 const entityRids = [...new Set(links.map((l) => l.entity_rid).filter(Boolean))];
@@ -764,7 +789,8 @@ export class TagsService {
 
     private async requireDesk(projectRid: unknown, userRid: string): Promise<string> {
         const clean = tryRid(projectRid);
-        if (!clean || !(await this.access.isProjectOwner(clean, userRid))) throw Boom.notFound('Desk not found');
+        if (!clean) throw Boom.notFound('Desk not found');
+        await this.access.requireEditableProject(clean, userRid);
         return toRid(clean);
     }
 
@@ -879,7 +905,9 @@ export class TagsService {
     /** DELETE /api/projects/{rid}/tags/{entity}: takes the tag out of the desk and removes its links there. */
     async removeFromDesk(projectRid: string, entityRid: string, userRid: string): Promise<any> {
         const project = await this.requireDesk(projectRid, userRid);
-        const entity = await this.humanEntity(entityRid, userRid);
+        const clean = tryRid(entityRid);
+        const entity = clean ? await this.db.firstByRid<any>('@rid AS rid, label, type, created_by', clean, "@type = 'Entity'") : null;
+        if (!entity || entity.created_by === 'machine') throw Boom.notFound('Tag not found');
         if (!(await this.inDesk(entity.rid, project))) throw Boom.notFound('The desk does not have this tag');
         const targets = await this.linkedFiles(entity.rid, project);
         await this.db.sql('DELETE FROM TagLink WHERE entity_rid = :e AND project_rid = :p', { e: entity.rid, p: project });
@@ -925,7 +953,8 @@ export class TagsService {
         const skip = Math.max(0, Number.parseInt(String(options.skip ?? 0), 10) || 0);
         const limit = Math.min(1000, Math.max(1, Number.parseInt(String(options.limit ?? 200), 10) || 200));
         const project = projectRidsFrom(options)[0] || null;
-        const { where, params } = this.entityFilter(userRid, { search: options.search, created_by: 'user' });
+        if (project) await this.requireReadableProjects([project], userRid);
+        const { where, params } = this.entityFilter(userRid, { search: options.search, created_by: 'user' }, Boolean(project));
         const fields = '@rid AS rid, label, type, icon, color, description, creator_rid';
         let total: number;
         let items: any[];
@@ -958,9 +987,11 @@ export class TagsService {
     /** Machine tags grouped by (service_id, task, model, entity) with link counts, optionally only on the given desks. */
     async machineTags(userRid: string, options: { project_rid?: unknown; project_rids?: unknown } = {}): Promise<any[]> {
         const projects = projectRidsFrom(options);
+        await this.requireReadableProjects(projects, userRid);
+        const ownerClause = projects.length ? '' : ' AND owner = :owner';
         const links = await this.db.rows(
-            `SELECT service_id, task, model, entity_rid, count(*) AS count FROM TagLink WHERE created_by = "machine" AND owner = :owner${projects.length ? ' AND project_rid IN :projects' : ''} GROUP BY service_id, task, model, entity_rid`,
-            projects.length ? { owner: userRid, projects } : { owner: userRid },
+            `SELECT service_id, task, model, entity_rid, count(*) AS count FROM TagLink WHERE created_by = "machine"${ownerClause}${projects.length ? ' AND project_rid IN :projects' : ''} GROUP BY service_id, task, model, entity_rid`,
+            projects.length ? { projects } : { owner: userRid },
         );
         if (!links.length) return [];
         const entities = await this.db.rowsByRids('@rid AS rid, label, description', links.map((l) => l.entity_rid), "@type = 'Entity'");

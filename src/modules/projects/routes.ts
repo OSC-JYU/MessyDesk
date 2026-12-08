@@ -75,7 +75,13 @@ export function projectRoutes({ projects, covers, deskGraph, access, nodes, grap
         {
             method: 'GET',
             path: '/api/projects/{rid}',
-            handler: (request) => deskGraph.forProject(rid(request.params.rid), currentUser(request).rid),
+            handler: async (request) => {
+                const user = currentUser(request);
+                const project = rid(request.params.rid);
+                const role = await access.projectRole(project, user.rid);
+                if (!role) throw Boom.notFound('Project not found');
+                return { ...await deskGraph.forProject(project, user.rid), role };
+            },
         },
         {
             method: 'PUT',
@@ -100,9 +106,37 @@ export function projectRoutes({ projects, covers, deskGraph, access, nodes, grap
             handler: async (request) => {
                 const user = currentUser(request);
                 const project = rid(request.params.rid);
-                if (!(await access.isProjectOwner(project, user.rid))) throw Boom.badRequest('Set creation failed! Project not found!');
+                await access.requireEditableProject(project, user.rid);
                 return nodes.createSet(project, (request.payload || {}) as Record<string, unknown>);
             },
+        },
+        {
+            method: 'GET',
+            path: '/api/projects/{rid}/members',
+            handler: (request) => access.listProjectMembers(rid(request.params.rid), currentUser(request).rid),
+        },
+        {
+            method: 'POST',
+            path: '/api/projects/{rid}/members',
+            handler: (request) => {
+                const payload = (request.payload || {}) as { email?: unknown; role?: unknown };
+                return access.addProjectMember(request.params.rid, payload.email, payload.role, currentUser(request).rid);
+            },
+        },
+        {
+            method: 'PUT',
+            path: '/api/projects/{rid}/members/{member}',
+            handler: (request) => access.setProjectMemberRole(
+                request.params.rid,
+                request.params.member,
+                (request.payload as { role?: unknown } | null)?.role,
+                currentUser(request).rid,
+            ),
+        },
+        {
+            method: 'DELETE',
+            path: '/api/projects/{rid}/members/{member}',
+            handler: (request) => access.removeProjectMember(request.params.rid, request.params.member, currentUser(request).rid),
         },
         {
             method: 'POST',

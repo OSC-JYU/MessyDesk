@@ -53,7 +53,12 @@ test('copies saved regions by book parity and leaves existing regions alone', as
                 Object.assign(written.get(rid)!, attributes);
             },
         },
-        { findOwned: lookup, requireOwned: lookup, canRead: async () => true },
+        {
+            findOwned: lookup,
+            requireOwned: lookup,
+            canRead: async () => true,
+            requireEditableProject: async () => 'editor',
+        },
         {},
         { setSystemTag: async () => {} },
         { setFiles: async (_rid, _user, { skip }) => ({ file_count: files.length, files: files.slice(Number(skip), Number(skip) + 2) }) },

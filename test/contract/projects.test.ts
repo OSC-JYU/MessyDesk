@@ -47,6 +47,52 @@ test('GET /api/projects lists own projects sorted by label with counts', async (
     assert.ok(!others.body.find((p: any) => p['@rid'] === project['@rid']));
 });
 
+test('desk sharing grants role-based access and supports owner transfer', { skip: onlyNew }, async () => {
+    const project = await createProject();
+    const projectRid = stripHash(project['@rid']);
+    const file = (await upload(project['@rid'], [
+        { name: 'shared.txt', type: 'text/plain', content: 'shared desk content' },
+    ])).body;
+    const memberRid = await ensureOtherUser();
+    const memberPath = `/api/projects/${projectRid}/members`;
+
+    const added = await post(memberPath, { email: OTHER, role: 'viewer' });
+    assert.equal(added.status, 200, added.text);
+    assert.equal(added.body.find((member: any) => member.rid === memberRid)?.role, 'viewer');
+    assert.equal((await post(memberPath, { email: OTHER, role: 'editor' })).status, 409);
+
+    const desk = (await get('/api/projects', { user: OTHER })).body.find((row: any) => row['@rid'] === project['@rid']);
+    assert.equal(desk?.role, 'viewer');
+    const graph = await get(`/api/projects/${projectRid}`, { user: OTHER });
+    assert.equal(graph.status, 200);
+    assert.equal(graph.body.role, 'viewer');
+    assert.ok(graph.body.nodes.some((node: any) => node.data.id === file['@rid']));
+    assert.equal((await get(`/api/files/${stripHash(file['@rid'])}`, { user: OTHER })).text, 'shared desk content');
+    assert.equal((await put(`/api/projects/${projectRid}`, { key: 'description', value: 'no' }, { user: OTHER })).status, 404);
+    assert.equal((await post(memberPath, { email: uniq('missing') + '@invalid.test', role: 'viewer' })).status, 404);
+    assert.equal((await get(memberPath, { user: OTHER })).status, 404);
+    assert.equal((await upload(project['@rid'], [{ name: 'blocked.txt', type: 'text/plain', content: 'no' }], undefined, OTHER)).status, 404);
+
+    assert.equal((await put(`${memberPath}/${stripHash(memberRid)}`, { role: 'coder' })).status, 200);
+    assert.equal((await post(`/api/projects/${projectRid}/sets`, { label: 'blocked' }, { user: OTHER })).status, 404);
+    assert.equal((await put(`${memberPath}/${stripHash(memberRid)}`, { role: 'editor' })).status, 200);
+    assert.equal((await put(`/api/projects/${projectRid}`, { key: 'description', value: 'edited' }, { user: OTHER })).status, 200);
+    assert.equal((await get(memberPath, { user: OTHER })).status, 404);
+    assert.equal((await post(memberPath, { email: uniq('blocked') + '@invalid.test', role: 'viewer' }, { user: OTHER })).status, 404);
+
+    const adminRid = (await get('/api/me')).body.rid;
+    assert.equal((await put(`${memberPath}/${stripHash(memberRid)}`, { role: 'owner' })).status, 200);
+    assert.equal((await put(`${memberPath}/${stripHash(memberRid)}`, { role: 'editor' }, { user: OTHER })).status, 409);
+    assert.equal((await del(`${memberPath}/${stripHash(memberRid)}`, { user: OTHER })).status, 409);
+
+    assert.equal((await put(`${memberPath}/${stripHash(adminRid)}`, { role: 'viewer' }, { user: OTHER })).status, 200);
+    assert.ok(!(await get('/api/projects')).body.some((row: any) => row['@rid'] === project['@rid']));
+    assert.equal((await del(`${memberPath}/${stripHash(adminRid)}`, { user: OTHER })).status, 200);
+    assert.equal((await get(`/api/files/${stripHash(file['@rid'])}`)).status, 404);
+    assert.equal((await get(`/api/files/${stripHash(file['@rid'])}`, { user: OTHER })).status, 200);
+    assert.equal((await del(`${memberPath}/${stripHash(memberRid)}`, { user: OTHER })).status, 409);
+});
+
 test('PUT /api/projects/{rid} renames, other users cannot', async () => {
     const project = await createProject();
     const label = uniq('Renamed');

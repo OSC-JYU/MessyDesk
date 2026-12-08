@@ -84,7 +84,9 @@ function setup(apiKeyMode: string | undefined) {
     };
     const vault = new SecretVault({ idleMs: 60_000 });
     const processing = new ProcessingService({
-        db: {} as any, store: {} as any, layout: {} as any, access: {} as any, files: { metadata: async () => ({ '@rid': '#12:3', label: 'a.txt', type: 'text', extension: 'txt' }) } as any,
+        db: {} as any, store: {} as any, layout: {} as any,
+        access: { requireEditableProject: async () => 'editor' } as any,
+        files: { metadata: async () => ({ '@rid': '#12:3', project_rid: '#2:1', label: 'a.txt', type: 'text', extension: 'txt' }) } as any,
         nodes: { createProcess: async () => ({ '@rid': '#5:7', path: path.join(dir, 'process', 'out') }) } as any,
         registry: { get: () => service } as any,
         publisher: { publish: async (topic: string, msg: any) => { published.push({ topic, json: JSON.stringify(msg), msg }); } } as any,

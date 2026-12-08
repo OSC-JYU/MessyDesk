@@ -2,6 +2,7 @@
 // (db.mjs createDB/ensureIndexes and graph.mjs initDB). Everything here is idempotent.
 
 import type { ArcadeClient } from './client.ts';
+import { toRid } from '../ids.ts';
 
 export const VERTEX_TYPES = [
     'Project', 'Source', 'User', 'File', 'Process', 'Set', 'SetProcess', 'Entity', 'EntityType',
@@ -15,7 +16,7 @@ export const DOCUMENT_TYPES = ['Usage', 'TagLink', 'DeskTag'] as const;
 // backend for a rollback.
 export const EDGE_TYPES = [
     'PROCESSED_BY', 'PRODUCED', 'HAS_ITEM', 'BELONGS_TO', 'HAS_ENTITY', 'HAS_SET', 'HAS_PROCESS',
-    'DERIVED_FROM', 'HAS_OWNER', 'HAS_SOURCE',
+    'DERIVED_FROM', 'HAS_OWNER', 'HAS_MEMBER', 'HAS_SOURCE',
 ] as const;
 
 const CREATED_TYPES = ['Project', 'Process', 'SetProcess', 'File'] as const;
@@ -56,6 +57,7 @@ const PROPERTIES = [
     'CREATE PROPERTY User.id IF NOT EXISTS STRING',
     'CREATE PROPERTY TagLink.project_rid IF NOT EXISTS STRING',
     'CREATE PROPERTY TagLink.tagged_by IF NOT EXISTS STRING',
+    'CREATE PROPERTY HAS_MEMBER.role IF NOT EXISTS STRING',
     'CREATE PROPERTY DeskTag.project_rid IF NOT EXISTS STRING',
     'CREATE PROPERTY DeskTag.entity_rid IF NOT EXISTS STRING',
     'CREATE PROPERTY DeskTag.owner IF NOT EXISTS STRING',
@@ -141,5 +143,25 @@ export async function ensureSchema(db: ArcadeClient, log: (m: string) => void): 
         // A database created by 23.7.1 keeps its sysdate(format) defaults, which newer servers
         // cannot evaluate: every Project/Process/SetProcess/File insert would fail.
         for (const type of CREATED_TYPES) await quietly(() => db.sql(`ALTER PROPERTY ${type}.created DEFAULT ${createdDefault(false)}`, undefined, { quiet: true }), log, `${type}.created default`);
+    }
+}
+
+/** Copies existing owners to the membership model; safe to run on every startup. */
+export async function backfillProjectMemberships(db: ArcadeClient): Promise<void> {
+    await db.sql('CREATE EDGE TYPE HAS_MEMBER IF NOT EXISTS');
+    await db.sql('CREATE PROPERTY HAS_MEMBER.role IF NOT EXISTS STRING');
+    const projects = await db.rows<{ rid: string }>("SELECT @rid AS rid FROM Project");
+    const owners = await db.edgesOf<{ target: string; source: string }>(
+        'out',
+        'HAS_OWNER',
+        projects.map(({ rid }) => rid),
+    );
+    for (const { target, source } of owners) {
+        const project = toRid(target);
+        const user = toRid(source);
+        await db.sql(`CREATE EDGE HAS_MEMBER FROM ${project} TO ${user} IF NOT EXISTS`);
+        const memberEdges = await db.edgesOf<{ rid: string; role?: string }>('out', 'HAS_MEMBER', [project], ['role'], '@in = :user', { user });
+        if (!memberEdges.length) throw new Error(`Could not create owner membership for project ${project}`);
+        for (const edge of memberEdges) await db.sql(`UPDATE ${toRid(edge.rid)} SET role = 'owner'`);
     }
 }

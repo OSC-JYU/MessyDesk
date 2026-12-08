@@ -152,7 +152,9 @@ export function fileRoutes({ files, thumbnails, zipJobs, registry, store, ner, a
             path: '/api/files/{rid}/thumbnail',
             handler: async (request, h) => {
                 const user = currentUser(request);
-                const file = await files.metadata(rid(request.params.rid), user.rid);
+                const fileRid = rid(request.params.rid);
+                if (!(await access.canEdit(fileRid, user.rid))) throw Boom.notFound('File not found');
+                const file = await files.metadata(fileRid, user.rid);
                 if (!file) return h.response().code(403);
                 if (file.type === 'image' && !registry.hasActiveConsumer('md-thumbnailer')) {
                     throw Boom.serverUnavailable('Thumbnailer service is not running. Start the md-thumbnailer consumer first.');

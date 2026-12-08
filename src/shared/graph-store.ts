@@ -18,6 +18,7 @@ export const EDGE = {
     BELONGS_TO: 'BELONGS_TO',
     DERIVED_FROM: 'DERIVED_FROM',
     HAS_OWNER: 'HAS_OWNER',
+    HAS_MEMBER: 'HAS_MEMBER',
     HAS_PROCESS: 'HAS_PROCESS',
 } as const;
 export type EdgeName = (typeof EDGE)[keyof typeof EDGE];
