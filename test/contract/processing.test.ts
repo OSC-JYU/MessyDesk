@@ -15,6 +15,80 @@ async function setupService(extra: Record<string, unknown> = {}) {
     return consumer;
 }
 
+test('ZIP and external PDF imports share intake, while joined PDFs stay intact', { skip: onlyNew }, async () => {
+    const project = await createProject();
+    const projectRid = stripHash(project['@rid']);
+    const splitter = new FakeConsumer(sampleDescriptor('md-pypdf_fs', { supported_types: ['pdf'], tasks: {
+        'join-pdf': { name: 'Join PDF', behaviour: 'whole-set', grouping_mode: 'pdf_source' },
+    } }));
+    const zip = new FakeConsumer(sampleDescriptor('md-zip_fs', { tasks: { unzip: { name: 'Unzip', behaviour: 'one-to-many' } } }));
+    const importer = await setupService({ tasks: { fetch: { name: 'Fetch documents' } } });
+    await splitter.register();
+    await zip.register();
+    try {
+        const finishPdf = async (set: string) => {
+            const split = await splitter.claimWait((entry) => entry.payload.output_set === set);
+            assert.equal(split.payload.role, 'pdf_intake');
+            const response = await splitter.sendFile(split.payload, '%PDF-1.4', { label: 'page_001.pdf', type: 'pdf', extension: 'pdf', page_number: 1 }, {
+                response: { page_count: 1 }, file_count: 1, file_total: 1,
+            });
+            assert.equal(response.status, 200, response.text);
+            await splitter.complete(split.id);
+        };
+
+        const archive = await upload(project['@rid'], [{ name: 'archive.zip', type: 'application/zip', content: 'zip fixture' }]);
+        const unzip = await post(`/api/queue/${zip.topic}/files/${stripHash(archive.body['@rid'])}`, { id: 'unzip' });
+        assert.equal(unzip.status, 200, unzip.text);
+        const extract = await zip.claimWait();
+        const zipSet = extract.payload.output_set;
+        const zipOutput = await zip.sendFile(extract.payload, '%PDF-1.4', { label: 'zip.pdf', type: 'pdf', extension: 'pdf' }, { file_count: 1, file_total: 1 });
+        assert.equal(zipOutput.status, 200, zipOutput.text);
+        await zip.complete(extract.id);
+        await finishPdf(zipSet);
+        const zipFiles = await get(`/api/sets/${stripHash(zipSet)}/files`);
+        assert.deepEqual(zipFiles.body.files.map((file: any) => file.label), ['zip..001.pdf']);
+
+        const source = await post(`/api/projects/${projectRid}/sources`, { label: 'Remote source', type: importer.topic.slice(3), url: 'https://example.invalid/' });
+        assert.equal(source.status, 200, source.text);
+        const fetch = await post(`/api/queue/${importer.topic}/sources/${stripHash(source.body['@rid'])}`, { id: 'fetch' });
+        assert.equal(fetch.status, 200, fetch.text);
+        const downloaded = await importer.claimWait((entry) => entry.payload.task.id === 'fetch');
+        const set = downloaded.payload.output_set;
+        for (const index of [1, 1, 2]) {
+            const output = await importer.sendFile(downloaded.payload, '%PDF-1.4', { label: 'same.pdf', type: 'pdf', extension: 'pdf' }, {
+                file_count: index, file_total: 2, current_file: index, total_files: 2,
+            });
+            assert.equal(output.status, 200, output.text);
+        }
+        await importer.complete(downloaded.id);
+        await finishPdf(set);
+        await finishPdf(set);
+        const files = await get(`/api/sets/${stripHash(set)}/files`);
+        assert.equal(files.body.files.length, 2);
+        assert.equal(new Set(files.body.files.map((file: any) => file.origin_rid)).size, 2);
+
+        const join = await post(`/api/queue/${splitter.topic}/sets/${stripHash(set)}`, { id: 'join-pdf' });
+        assert.equal(join.status, 200, join.text);
+        let joinedSet = '';
+        for (let index = 0; index < 2; index += 1) {
+            const job = await splitter.claimWait((entry) => entry.payload.task.id === 'join-pdf');
+            assert.equal(job.payload.files.length, 1);
+            assert.equal(job.payload.files[0].origin_rid, job.payload.root_source_rid);
+            joinedSet = job.payload.output_set;
+            const result = await splitter.sendFile(job.payload, '%PDF-1.4', { label: 'joined.pdf', type: 'pdf', extension: 'pdf' });
+            assert.equal(result.status, 200, result.text);
+            await splitter.complete(job.id);
+        }
+        const joined = await get(`/api/sets/${stripHash(joinedSet)}/files`);
+        assert.deepEqual(joined.body.files.map((file: any) => [file.type, file.page_number]), [['pdf', undefined], ['pdf', undefined]]);
+        assert.equal(await splitter.claim(), null);
+    } finally {
+        await splitter.unregister();
+        await zip.unregister();
+        await importer.unregister();
+    }
+});
+
 test('service registration, adapters and listing', async () => {
     const consumer = await setupService();
     const services = await get('/api/services');

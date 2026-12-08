@@ -16,7 +16,7 @@ export function detectType(filename: string, mimeType: string | undefined): stri
     const major = mime.split('/')[0];
     if (mime === 'application/zip' || extension === '.zip') return 'zip';
     if (major === 'image') return 'image';
-    if (mime === 'application/pdf' || extension === '.pdf') return FILE_TYPE.ORIGINAL_PDF;
+    if (mime === 'application/pdf' || extension === '.pdf') return FILE_TYPE.PDF;
     if (mime === 'application/octet-stream' || extension === '.csv') return extension === '.csv' ? 'csv' : undefined;
     if (mime === 'application/json' || extension === '.json') return 'json';
     if (mime === 'application/html' || extension === '.html') return 'html';

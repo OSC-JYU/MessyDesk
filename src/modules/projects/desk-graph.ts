@@ -69,9 +69,10 @@ export class DeskGraph {
         const nodeIds = new Set<string>();
         const edgeIds = new Set<string>();
         const cache = new Map<string, any>();
+        const hiddenIds = new Set((result?.vertices || []).filter((v) => v?.t === 'File' && v?.p?.pdf_source === true).map((v) => v.r));
 
         for (const v of result?.vertices || []) {
-            if (!v?.r || nodeIds.has(v.r)) continue;
+            if (!v?.r || nodeIds.has(v.r) || hiddenIds.has(v.r)) continue;
             const vp = v.p || {};
             const data: Record<string, any> = {
                 id: v.r,
@@ -91,13 +92,14 @@ export class DeskGraph {
             if (vp.model) data.model = vp.model;
             if (vp.params_summary) data.params_summary = vp.params_summary;
             if (vp._file_removed) data._file_removed = true;
+            if (vp.pdf_split) data.pdf_split = vp.pdf_split;
             if (v.t !== 'Process' && vp.path) data.image = path.join('/api/thumbnails', path.dirname(vp.path));
             nodes.push({ data });
             nodeIds.add(v.r);
         }
 
         for (const e of result?.edges || []) {
-            if (!e?.r || edgeIds.has(e.r)) continue;
+            if (!e?.r || edgeIds.has(e.r) || hiddenIds.has(e.i) || hiddenIds.has(e.o)) continue;
             edgeIds.add(e.r);
             const ep = e.p || {};
             // The UI draws edges source -> target the opposite way round from ArcadeDB.
@@ -139,7 +141,7 @@ export class DeskGraph {
         if (!setNodes.length) return;
         const setIds = setNodes.map((n) => String(n.data.id));
         const files = await this.db.rows(
-            'SELECT @rid AS rid, set, path, label, type, info, metadata FROM File WHERE set IN :sets ORDER BY label',
+            'SELECT @rid AS rid, set, path, label, type, info, metadata, page_number FROM File WHERE set IN :sets ORDER BY label',
             { sets: setIds },
         );
         const processed = await this.processedSetRids(setIds);
@@ -191,6 +193,7 @@ export class DeskGraph {
     async usePdfThumbnail(file: any): Promise<boolean> {
         if (file?.type === FILE_TYPE.ORIGINAL_PDF) return false;
         if (!file || file.type !== FILE_TYPE.PDF) return true;
+        if (!(Number(file.page_number) > 0)) return false;
         const pages = Number(file?.metadata?.page_count);
         if (Number.isFinite(pages) && pages > 1) return false;
         const rid = file.rid || file['@rid'];

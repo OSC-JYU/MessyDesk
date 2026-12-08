@@ -25,12 +25,13 @@ export const ROLE = {
     THUMBNAILS: 'thumbnails',
     INTERNAL_VERSIONING: 'internal_versioning',
     EXIF_ROTATE: 'exif_rotate',
+    PDF_INTAKE: 'pdf_intake',
 } as const;
 
 export const THUMBNAIL_PARAMS = { width: 800, type: 'jpeg' };
 export const PDF_THUMBNAIL_PARAMS = { page: 1, previewResolution: 150, thumbnailResolution: 80 };
 
-/** File types of PDFs: an uploaded PDF is `original-pdf`; `pdf` is a one-page PDF made by the splitter. */
+/** `original-pdf` is retained for legacy records. New documents and pages use `pdf`. */
 export const FILE_TYPE = {
     ORIGINAL_PDF: 'original-pdf',
     PDF: 'pdf',

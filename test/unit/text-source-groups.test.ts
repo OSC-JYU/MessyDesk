@@ -29,3 +29,25 @@ test('texts of split PDF pages are joined per original PDF, uploaded texts stay 
     const byLabel = Object.fromEntries(groups.map((g) => [g.label, g.files.map((f) => f.label)]));
     assert.deepEqual(byLabel, { 'a.pdf': ['a-1.txt', 'a-2.txt'], 'note.md': ['note-fi.md', 'note.md'] });
 });
+
+test('texts of pages derived from marked PDF source nodes are grouped by source', async () => {
+    const source = { rid: '#2:1', label: 'a.pdf', type: 'pdf', pdf_source: true };
+    const other = { rid: '#2:2', label: 'a.pdf', type: 'pdf', pdf_source: true };
+    const derived: Record<string, any> = {
+        '#2:3': { rid: '#2:3', label: 'a..010.txt', type: 'text', page_number: 10 },
+        '#2:4': { rid: '#2:4', label: 'a..002.txt', type: 'text', page_number: 2 },
+        '#2:5': { rid: '#2:5', label: 'a..001.txt', type: 'text', page_number: 1 },
+    };
+    const sources: Record<string, any> = { '#2:1': source, '#2:2': other, ...derived };
+    const edges: Record<string, string> = { '#2:3': '#2:1', '#2:4': '#2:1', '#2:5': '#2:2' };
+    const graph: any = {
+        edgesOf: async (_dir: string, _type: string, rids: string[]) =>
+            rids.filter((rid) => edges[rid]).map((rid) => ({ source: edges[rid], target: rid })),
+        rowsByRids: async (_fields: string, rids: string[]) => rids.map((rid) => sources[rid]),
+    };
+    const files = Object.values(derived).map((node) => ({ '@rid': node.rid, ...node }));
+    const service = { tasks: { join_text: { grouping_mode: 'text_source' } } };
+    const groups = await manyToOneGroups(graph, service, { id: 'join_text' }, files, false);
+    const bySource = Object.fromEntries(groups.map((group) => [group.source_rid, group.files.map((node) => node.page_number)]));
+    assert.deepEqual(bySource, { '#2:1': [2, 10], '#2:2': [1] });
+});

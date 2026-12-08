@@ -2,7 +2,7 @@
 
 **Status**: Draft  
 **Date**: 2026-08-17  
-**Depends on**: [pdf-split-as-cruncher](pdf-split-as-cruncher.md) (replaces `pdf-auto-import` (removed))
+**Related**: [Split PDFs on Upload](pdf-split-on-upload.md), which still uses PyPDF as the splitter.
 
 ## Problem
 

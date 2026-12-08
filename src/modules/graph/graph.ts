@@ -62,9 +62,9 @@ export class GraphService {
         const out = [];
         let current = toRid(fileRid);
         for (let depth = 0; depth < maxDepth; depth += 1) {
-            const row = await sourceFileOf<any>(this.db, current, '@rid AS rid, label, type, extension, path, @type AS node_type');
+            const row = await sourceFileOf<any>(this.db, current, '@rid AS rid, label, type, extension, path, pdf_source, _file_removed, pdf_split_status, @type AS node_type');
             if (!row?.rid) break;
-            out.push({ '@rid': row.rid, label: row.label, type: row.type, extension: row.extension, path: row.path, '@type': row.node_type });
+            out.push({ '@rid': row.rid, label: row.label, type: row.type, extension: row.extension, path: row.path, pdf_source: row.pdf_source, _file_removed: row._file_removed, pdf_split_status: row.pdf_split_status, '@type': row.node_type });
             current = row.rid;
         }
         return out;

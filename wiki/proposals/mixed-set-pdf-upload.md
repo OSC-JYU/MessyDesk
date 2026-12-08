@@ -1,10 +1,9 @@
 # Proposal: Mixed File Types Uploaded to Existing Set
 
-**Status**: Draft  
-**Date**: 2026-08-17  
-**Depends on**: [pdf-split-as-cruncher](pdf-split-as-cruncher.md) (replaces `pdf-auto-import` (removed))
+- **Status**: Superseded by [Split PDFs on Upload](pdf-split-on-upload.md)
+- **Date**: 2026-08-17
 
-> **Note (2026-11-05)**: PDFs are no longer split on upload, so adding a PDF to a Set needs no special handling; it is an `original-pdf` file like any other. The open questions below apply only if automatic splitting is brought back.
+> The replacement proposal appends pages directly to the target set, preserves its label, and shows split progress on the set. Hidden original nodes remain in the graph, outside the set, for provenance. The questions below are historical.
 
 ## Problem
 

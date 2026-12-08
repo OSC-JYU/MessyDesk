@@ -30,7 +30,7 @@ function ridOf(value: unknown): string | undefined {
 
 function originFrom(parent: any): Record<string, unknown> {
     const origin: Record<string, unknown> = {};
-    if (parent.type === FILE_TYPE.ORIGINAL_PDF) {
+    if (parent.type === FILE_TYPE.ORIGINAL_PDF || (parent.type === FILE_TYPE.PDF && parent.pdf_source === true)) {
         origin.origin_rid = parent.rid;
         origin.origin_label = parent.label;
     } else if (parent.origin_rid) {
@@ -287,8 +287,8 @@ export class NodesService {
     // ---- files -------------------------------------------------------------------------
 
     /** File node for an upload. Fields kept even when empty, like the old raw CONTENT insert. */
-    async createOriginalFile(projectRid: string, filename: string, fileType: string, setRid: string | null): Promise<any> {
-        const extension = path.extname(filename).replace('.', '').toLowerCase();
+    async createOriginalFile(projectRid: string, filename: string, fileType: string, setRid: string | null, pdfSource = false): Promise<any> {
+        const extension = pdfSource ? 'pdf' : path.extname(filename).replace('.', '').toLowerCase();
         const params = {
             uuid: uuidv7(),
             project_rid: projectRid,
@@ -301,10 +301,11 @@ export class NodesService {
             expand: false,
             metadata: { size: 0 },
             _active: true,
+            ...(pdfSource ? { pdf_source: true } : {}),
         };
         const node = await this.store.createVertexRaw('File', params);
         await this.store.connect(node['@rid'], EDGE.BELONGS_TO, projectRid);
-        const filePath = this.layout.filePath(projectRid, node.uuid || node['@rid'], extension);
+        const filePath = pdfSource ? this.layout.pdfIntakePath(projectRid, node.uuid) : this.layout.filePath(projectRid, node.uuid || node['@rid'], extension);
         await this.store.setAttribute(node['@rid'], 'path', filePath);
         node.path = filePath;
         if (setRid) {
@@ -331,13 +332,13 @@ export class NodesService {
     private async originOf(sourceRid: string | undefined): Promise<Record<string, unknown>> {
         if (!sourceRid) return {};
         const parent = await this.db.first(
-            `SELECT @rid AS rid, type, label, origin_rid, origin_label, page_number FROM ${toRid(sourceRid)} WHERE @type = 'File'`,
+            `SELECT @rid AS rid, type, label, pdf_source, origin_rid, origin_label, page_number FROM ${toRid(sourceRid)} WHERE @type = 'File'`,
         ).catch(() => null);
         return parent ? originFrom(parent) : {};
     }
 
     /** File node for a process output (createProcessFileNode). */
-    async createProcessFile(processRid: string, msg: MessageLike, description: string, info: string): Promise<any> {
+    async createProcessFile(processRid: string, msg: MessageLike, description: string, info: string, pdfSource = false): Promise<any> {
         const isManyToOne = String(msg.behaviour || '').toLowerCase() === 'many-to-one';
         const fallback = msg.root_source?.['@rid']
             || (isManyToOne ? (ridOf(msg.input_set) || ridOf(msg.set_rid) || msg.file['@rid']) : msg.file['@rid']);
@@ -353,11 +354,13 @@ export class NodesService {
             info: info || '',
             expand: false,
             _active: true,
+            ...(pdfSource ? { pdf_source: true, original_filename: msg.file.label } : {}),
         };
+        if (msg.file.page_number > 0) params.page_number = msg.file.page_number;
         if (msg.set) params.set = msg.set;
         const node = await this.store.createVertexRaw('File', params);
         const projectRid = msg.file.project_rid || await this.store.projectRidOf(processRid);
-        const filePath = this.layout.filePath(projectRid, node.uuid || node['@rid'], msg.file.extension);
+        const filePath = pdfSource ? this.layout.pdfIntakePath(projectRid, node.uuid) : this.layout.filePath(projectRid, node.uuid || node['@rid'], msg.file.extension);
         await this.store.setAttribute(node['@rid'], 'path', filePath);
         node.path = filePath;
         if (msg.output_set) await this.store.setAttribute(node['@rid'], 'set', msg.output_set);
@@ -405,7 +408,7 @@ export class NodesService {
         if (!files.length) return 0;
         const p = toRid(processRid);
         const sources = new Map((await this.db.rowsByRids(
-            '@rid AS rid, path, type, label, origin_rid, origin_label, page_number', files.map((f) => f.rid), "@type = 'File'",
+            '@rid AS rid, path, type, label, pdf_source, origin_rid, origin_label, page_number', files.map((f) => f.rid), "@type = 'File'",
         )).map((row: any) => [String(row.rid), row]));
         const proc = await this.db.first(`SELECT uuid, service_id, service, label, task FROM ${p}`).catch(() => null);
         const params: Record<string, unknown> = {

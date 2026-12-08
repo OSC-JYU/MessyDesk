@@ -69,6 +69,11 @@ export function fileRoutes({ files, thumbnails, zipJobs, registry, store, ner, a
             },
         },
         {
+            method: 'POST',
+            path: '/api/sets/{rid}/pdf-intake/retry',
+            handler: (request) => files.retryPdfIntake(rid(request.params.rid), currentUser(request).rid),
+        },
+        {
             method: 'GET',
             path: '/api/documents/{rid}',
             handler: async (request, h) => {

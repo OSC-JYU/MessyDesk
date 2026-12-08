@@ -79,7 +79,9 @@ test('services offered for a node', () => {
         sys: { id: 'sys', consumers: ['a'], category: 'system', supported_types: ['image'], tasks: { x: {} } },
         'md-thumbnailer': { id: 'md-thumbnailer', consumers: ['a'], supported_types: ['image'], tasks: { thumbnail: {} } },
         grouped: { id: 'grouped', consumers: ['a'], service_groups: ['VIP'], supported_types: ['image'], tasks: { x: {} } },
-        'md-pypdf_fs': { id: 'md-pypdf_fs', consumers: ['a'], supported_types: ['original-pdf'], tasks: { split: {} } },
+        'md-pypdf_fs': { id: 'md-pypdf_fs', consumers: ['a'], supported_types: ['pdf'], tasks: {
+            split: { supported_types: ['original-pdf'] }, 'join-pdf': { behaviour: 'whole-set', grouping_mode: 'pdf_source' },
+        } },
         'md-poppler': { id: 'md-poppler', consumers: ['a'], supported_types: ['pdf'], tasks: { pdf2text: {} } },
     };
     const user = { service_groups: ['OSC'] };
@@ -92,9 +94,13 @@ test('services offered for a node', () => {
     const set = servicesForNode(services, { '@type': 'Set', types: ['image'], extensions: ['jpg'] }, undefined, user, []);
     assert.deepEqual(Object.keys(set.for_format[0].tasks), ['rot', 'comb']);
     const original = servicesForNode(services, { '@type': 'File', type: 'original-pdf', extension: 'pdf' }, undefined, user, []);
-    assert.deepEqual(original.for_format.map((s: any) => [s.id, Object.keys(s.tasks)]), [['md-pypdf_fs', ['split']]]);
-    const page = servicesForNode(services, { '@type': 'File', type: 'pdf', extension: 'pdf' }, undefined, user, []);
+    assert.deepEqual(original.for_format, []);
+    const intact = servicesForNode(services, { '@type': 'File', type: 'pdf', extension: 'pdf' }, undefined, user, []);
+    assert.deepEqual(intact.for_format, []);
+    const page = servicesForNode(services, { '@type': 'File', type: 'pdf', extension: 'pdf', page_number: 1 }, undefined, user, []);
     assert.deepEqual(page.for_format.map((s: any) => [s.id, Object.keys(s.tasks)]), [['md-poppler', ['pdf2text']]]);
+    const pdfSet = servicesForNode(services, { '@type': 'Set', types: ['pdf'], extensions: ['pdf'], has_pdf_pages: true, has_joinable_pdf_pages: true }, undefined, user, []);
+    assert.deepEqual(pdfSet.for_format.map((s: any) => [s.id, Object.keys(s.tasks)]), [['md-pypdf_fs', ['join-pdf']], ['md-poppler', ['pdf2text']]]);
     const vip = servicesForNode(services, file, undefined, { service_groups: ['VIP'] }, []);
     assert.ok(vip.for_format.find((s: any) => s.id === 'grouped'));
 });
@@ -123,7 +129,7 @@ test('search output tasks and batch queue names', () => {
 test('file types and download content types', () => {
     assert.equal(detectType('a.zip', 'application/octet-stream'), 'zip');
     assert.equal(detectType('a.jpg', 'image/jpeg'), 'image');
-    assert.equal(detectType('a.pdf', 'application/octet-stream'), 'original-pdf');
+    assert.equal(detectType('a.pdf', 'application/octet-stream'), 'pdf');
     assert.equal(detectType('a.csv', 'application/octet-stream'), 'csv');
     assert.equal(detectType('a.bin', 'application/octet-stream'), undefined);
     assert.equal(detectType('a.md', 'text/markdown'), 'text');

@@ -55,8 +55,8 @@ export class Publisher {
         this.logContext = logContext;
     }
 
-    /** Enqueues a job. Like before, a failure is logged and not thrown. */
-    async publish(topic: string, message: any): Promise<void> {
+    /** Enqueues a job. Callers that persist pending work can opt in to handling failures. */
+    async publish(topic: string, message: any, { strict = false } = {}): Promise<void> {
         try {
             // Work on a copy: callers keep using their message object afterwards.
             const msg = await enrichMessage(JSON.parse(JSON.stringify(message)), this.resolveProjectRid);
@@ -67,6 +67,7 @@ export class Publisher {
             this.queue.publish(topic, msg);
         } catch (error) {
             this.logger.error(`Could not add topic ${topic} to the queue: ${(error as Error).message}`);
+            if (strict) throw error;
         }
     }
 }

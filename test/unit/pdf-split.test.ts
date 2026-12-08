@@ -80,18 +80,42 @@ test('the original PDF is removed after the split unless the user keeps it', asy
     }
 });
 
+test('a partial split keeps the original PDF for retry', async () => {
+    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'split-'));
+    try {
+        const file = path.join(dir, 'original.pdf');
+        await fsp.writeFile(file, '%PDF-1.4');
+        const { results, attrs } = fakes();
+        attrs['#80:1'] = { path: file };
+        await results.finishSplit({ file: { '@rid': '#80:1' }, response: { failed_pages: [{ page: 2 }] } });
+        assert.equal(fs.existsSync(file), true);
+        assert.equal(attrs['#80:1']._file_removed, undefined);
+    } finally {
+        await fsp.rm(dir, { recursive: true, force: true });
+    }
+});
+
+test('a split does not mark its source removed if deleting the original fails', async () => {
+    const { results, attrs } = fakes();
+    attrs['#80:1'] = { path: '/dev/null/not-a-file' };
+    await assert.rejects(results.finishSplit({ file: { '@rid': '#80:1' } }));
+    assert.equal(attrs['#80:1']._file_removed, undefined);
+});
+
 test('a file made from a page belongs to the original PDF of the page', async () => {
     const { NodesService } = await import('../../src/modules/nodes/nodes.ts');
     const parents: Record<string, any> = {
         '#1:1': { rid: '#1:1', type: 'original-pdf', label: 'report.pdf' },
         '#1:2': { rid: '#1:2', type: 'pdf', label: 'page_003.pdf', origin_rid: '#1:1', origin_label: 'report.pdf', page_number: 3 },
         '#1:3': { rid: '#1:3', type: 'image', label: 'scan.png' },
+        '#1:4': { rid: '#1:4', type: 'pdf', pdf_source: true, label: 'new.pdf' },
     };
     const db: any = { first: async (sql: string) => parents[/(#\d+:\d+)/.exec(sql)![1]] ?? null };
     const nodes: any = new NodesService(db, {} as any, {} as any);
     assert.deepEqual(await nodes.originOf('#1:1'), { origin_rid: '#1:1', origin_label: 'report.pdf' });
     assert.deepEqual(await nodes.originOf('#1:2'), { origin_rid: '#1:1', origin_label: 'report.pdf', page_number: 3 });
     assert.deepEqual(await nodes.originOf('#1:3'), {});
+    assert.deepEqual(await nodes.originOf('#1:4'), { origin_rid: '#1:4', origin_label: 'new.pdf' });
     assert.deepEqual(await nodes.originOf('#9:9'), {});
     assert.deepEqual(await nodes.originOf(undefined), {});
 });

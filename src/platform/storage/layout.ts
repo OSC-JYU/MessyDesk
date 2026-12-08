@@ -24,6 +24,10 @@ export class DataLayout {
         return path.join(this.dataDir, 'logs');
     }
 
+    pdfIntakePath(projectRid: string, uuid: string): string {
+        return path.join(this.projectDir(projectRid), 'tmp', 'pdf-intake', DataLayout.shard(uuid), 'source.pdf');
+    }
+
     projectDir(projectRid: string | null | undefined): string {
         if (!projectRid) return this.dataDir;
         return path.join(this.dataDir, 'projects', ridToPathPart(projectRid));

@@ -26,7 +26,7 @@ import type { SolrClient } from '../../platform/solr/solr.ts';
 import type { TagFields } from '../tags/tags.ts';
 import type { TokenBudget } from '../usage/token-budget.ts';
 import type { SecretVault } from '../secrets/vault.ts';
-import { manyToOneGroups } from './grouping.ts';
+import { isPdfPage, manyToOneGroups, pdfPageGroups } from './grouping.ts';
 import { isRoiSet, planRoiRun, referencesLocally, roiMode, type RoiImage } from './roi-runs.ts';
 import { pageInRange, parsePageRange } from '../../shared/page-range.ts';
 
@@ -188,6 +188,7 @@ export class ProcessingService {
      */
     private prepareTask(service: any, requested: any, singleFile: boolean): any {
         const task = structuredClone(requested || {});
+        if ([SERVICE.PDF_SPLITTER, SERVICE.PDF_SPLITTER_LEGACY].includes(service.id) && task.id === 'split') throw Boom.badRequest('PDFs are split automatically on import');
         resolveModel(service, task);
         if (isPromptTask(service, task)) {
             task.params = promptParams(task);
@@ -236,6 +237,8 @@ export class ProcessingService {
         this.requireKey(service, apiKey);
         const file = await this.files.metadata(fileRid, userRid);
         if (!file) throw Boom.badRequest('Target file not found: ' + fileRid);
+        if (file.pdf_source === true) throw Boom.badRequest('Process the imported PDF pages instead');
+        if (topic === SERVICE.POPPLER && !isPdfPage(file)) throw Boom.badRequest('Poppler requires a split PDF page');
         await this.access.requireEditableProject(file.project_rid, userRid);
 
         const task = this.prepareTask(service, payload, true);
@@ -329,11 +332,28 @@ export class ProcessingService {
         if (!set || set['@type'] !== 'Set') throw Boom.notFound('Set not found');
         await this.access.requireEditableProject(set.project_rid, userRid);
         const listing = await this.files.setFiles(rid, userRid, { limit: 10000 });
-        const files = filterSetPages(service.tasks?.[task.id], task, listing.files);
+        if (['running', 'waiting'].includes(set.pdf_split?.status)) throw Boom.conflict('Wait until PDF splitting finishes');
+        const candidates = topic === SERVICE.POPPLER ? listing.files.filter(isPdfPage) : listing.files;
+        if (topic === SERVICE.POPPLER && !candidates.length) throw Boom.badRequest('Poppler requires split PDF pages');
+        const def = service.tasks?.[task.id];
+        const files = filterSetPages(def, task, candidates);
         const behaviour = resolveBehaviour(service, task);
         const taskName = task?.name || task?.id || topic;
 
         if (!prompt && behaviour === 'whole-set') {
+            if (def?.grouping_mode === 'pdf_source') {
+                const groups = pdfPageGroups(files);
+                if (!groups.size) throw Boom.badRequest('Set has no PDF pages with an original source');
+                const process = await this.nodes.createManyToOneProcess(taskName, service, task, set);
+                const output = await this.nodes.createProcessSet(process['@rid'], { input_set: rid, label: `${taskName} output`, project_rid: set.project_rid });
+                await this.batches.init(process['@rid'], {
+                    topic, task_id: task.id, input_set: rid, output_set: output['@rid'],
+                    task_payload_json: JSON.stringify(payload), total_files: groups.size,
+                });
+                this.sse.send(userRid, { command: 'add', type: 'process', input: rid, node: process, output });
+                this.inBackground(process['@rid'], () => this.dispatchPdfGroups(topic, task, rid, output['@rid'], process, groups, groups.size, userRid));
+                return rid;
+            }
             return this.dispatchWholeSet({ topic, service, task, set, files, payload, userRid });
         }
 
@@ -544,6 +564,24 @@ export class ProcessingService {
 
     // ---- sources -------------------------------------------------------------------------
 
+    private async dispatchPdfGroups(topic: string, task: any, input: string, output: string, process: any, groups: Map<string, any[]>, total: number, userRid: string): Promise<void> {
+        const batchRid = process['@rid'];
+        let index = total - groups.size;
+        for (const [source, files] of groups) {
+            if (STOPPED_BATCH.includes(BatchState.status(await this.batches.get(batchRid)) || 'running')) return;
+            const first = files[0];
+            const label = first.origin_label || first.label;
+            index += 1;
+            await this.publisher.publish(`${topic}_batch`, {
+                task, process, service: { id: topic }, file: { ...first, page_number: undefined },
+                files: files.map((file) => ({ ...file, page_number: Number(file.page_number) })), userId: userRid, input_set: input, output_set: output,
+                set_process: batchRid, whole_set: true, behaviour: 'many-to-one',
+                root_source: { '@rid': source, label }, root_source_rid: source, root_source_label: label, group_size: files.length,
+                total_files: 1, current_file: 1, batch_total_files: total, batch_current_file: index,
+            }, { strict: true });
+        }
+    }
+
     /** POST /api/queue/{topic}/sources/{rid}: a request to an external source (DSpace, Nextcloud). */
     async queueSource(topic: string, sourceRid: string, payload: any, userRid: string): Promise<string> {
         const service = this.service(topic);
@@ -570,7 +608,7 @@ export class ProcessingService {
         await this.store.connectDerivedFrom(set['@rid'], rid, processNode['@rid']);
         await this.nodes.syncSetManifest(set['@rid']);
         this.sse.send(userRid, { command: 'add', type: 'process', target: rid, node: processNode, set_node: set, image: this.iconUrl('wait.gif') });
-        await this.publisher.publish(`${topic}_batch`, { process: processNode, task, file: source, target: source['@rid'], userId: userRid, output_set: set['@rid'] });
+        await this.publisher.publish(`${topic}_batch`, { process: processNode, task, file: source, target: source['@rid'], userId: userRid, output_set: set['@rid'], import_files: true });
         return rid;
     }
 
@@ -634,7 +672,15 @@ export class ProcessingService {
         await this.budget?.apply(service, task, userRid);
         const listing = await this.files.setFiles(batch.input_set, userRid, { limit: 10000 });
         const done = new Set(await this.batches.processedInputs(rid));
-        let candidates = filterSetPages(service.tasks?.[task.id], task, listing.files);
+        const def = service.tasks?.[task.id];
+        let candidates = filterSetPages(def, task, batch.topic === SERVICE.POPPLER ? listing.files.filter(isPdfPage) : listing.files);
+        if (def?.grouping_mode === 'pdf_source') {
+            const groups = pdfPageGroups(candidates);
+            const total = groups.size;
+            for (const source of done) groups.delete(source);
+            this.inBackground(rid, () => this.dispatchPdfGroups(batch.topic, task, batch.input_set, batch.output_set, batch, groups, total, userRid));
+            return { pending: groups.size };
+        }
         let missing: RoiImage[] = [];
         const inputSet = await this.files.metadata(batch.input_set, userRid);
         if (!isPromptTask(service, task) && isRoiSet(inputSet)) {

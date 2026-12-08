@@ -4,6 +4,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { ALLOWED_CATEGORIES, resolveBehaviour } from './registry.ts';
 import { SERVICE } from '../../shared/service-ids.ts';
+import { isPdfPage } from '../processing/grouping.ts';
 
 function filterTask(filter: string | undefined, task: any): boolean {
     if (filter) return Boolean(task.filter && task.filter === filter);
@@ -45,6 +46,7 @@ function promptsToTasks(filter: string | undefined, prompts: any[], type: string
 function fixedTasks(service: any, extensions: string[], types: string[], filter: string | undefined, userGroups: string[], nodeType: string): Record<string, any> {
     const tasks: Record<string, any> = {};
     for (const [name, task] of Object.entries<any>(service.tasks || {})) {
+        if (name === 'split' && [SERVICE.PDF_SPLITTER, SERVICE.PDF_SPLITTER_LEGACY].includes(service.id)) continue;
         const behaviour = resolveBehaviour(service, { ...task, id: name });
         if (task.service_groups && !task.service_groups.some((g: string) => userGroups.includes(g))) continue;
         if (nodeType === 'Set' && task.set_disabled) continue;
@@ -81,9 +83,10 @@ function pickTasks(service: any, extensions: string[], types: string[], filter: 
 
 export function servicesForNode(services: Record<string, any>, node: any, filter: string | undefined, user: any, prompts: any[]): { for_type: any[]; for_format: any[] } {
     const matches = { for_type: [] as any[], for_format: [] as any[] };
-    if (!node) return matches;
+    if (!node || node.pdf_source === true) return matches;
     for (const [id, service] of Object.entries<any>(services)) {
         if (service.category === 'system' || id === SERVICE.THUMBNAILER) continue;
+        if (id === SERVICE.POPPLER && !(node['@type'] === 'Set' ? node.has_pdf_pages : isPdfPage(node))) continue;
         if (!(service.consumers || []).length) continue;
         let picked: any;
         if (node['@type'] === 'Set') {
@@ -93,6 +96,12 @@ export function servicesForNode(services: Record<string, any>, node: any, filter
             picked = pickTasks(service, [node.extension], [node.type], filter, user, prompts, node.type);
         } else if (node['@type'] === 'File') {
             picked = pickTasks(service, [node.extension], [node.type], filter, user, prompts, node.type);
+        }
+        if (picked?.tasks && node['@type'] === 'Set' && !node.has_joinable_pdf_pages) {
+            for (const [key, task] of Object.entries<any>(picked.tasks)) {
+                if (task.grouping_mode === 'pdf_source') delete picked.tasks[key];
+            }
+            if (!Object.keys(picked.tasks).length && !picked.external_tasks) continue;
         }
         if (picked) matches.for_format.push(picked);
     }

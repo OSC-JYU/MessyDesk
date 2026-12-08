@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
     get, post, put, del, call, OTHER, onlyNew, onlyOld, ensureOtherUser, uniq, stripHash,
-    createProject, createSet, upload, PNG_1x1, SseListener, waitFor,
+    createProject, createSet, upload, PNG_1x1, SseListener, waitFor, FakeConsumer, sampleDescriptor,
 } from './helpers.ts';
 
 test('POST /api/projects creates a project with an expiration date', async () => {
@@ -227,11 +227,93 @@ test('multi-file upload onto the desk is rejected', async () => {
     assert.equal(res.status, 400);
 });
 
-test('a PDF upload is stored as an original PDF, without a splitter', async () => {
+test('direct PDF uploads are rejected before saving files when PyPDF is unregistered', { skip: onlyNew }, async (t) => {
+    const service = await get('/api/services');
+    assert.equal(service.status, 200, service.text);
+    if (service.body['md-pypdf_fs']) return t.skip('Requires a backend without PyPDF registered');
+
     const project = await createProject();
-    const res = await upload(project['@rid'], [{ name: 'x.pdf', type: 'application/pdf', content: '%PDF-1.4' }]);
-    assert.equal(res.status, 200);
-    assert.equal(res.body.type, 'original-pdf');
+    const pdf = { name: 'report.PDF', type: 'application/octet-stream', content: '%PDF-1.4' };
+    const deskUpload = await upload(project['@rid'], [pdf]);
+    assert.equal(deskUpload.status, 503, deskUpload.text);
+    assert.match(deskUpload.body.message, /administrator to register PyPDF/);
+    const graph = await get(`/api/projects/${stripHash(project['@rid'])}`);
+    assert.deepEqual(graph.body.nodes, []);
+
+    const set = await createSet(project['@rid'], 'Upload target');
+    const text = { name: 'notes.txt', type: 'text/plain', content: 'notes' };
+    const mixedUpload = await upload(project['@rid'], [text, pdf], set['@rid']);
+    assert.equal(mixedUpload.status, 503, mixedUpload.text);
+    assert.match(mixedUpload.body.message, /administrator to register PyPDF/);
+    const listing = await get(`/api/sets/${stripHash(set['@rid'])}/files`);
+    assert.deepEqual(listing.body.files, []);
+    const textUpload = await upload(project['@rid'], [text], set['@rid']);
+    assert.equal(textUpload.status, 200, textUpload.text);
+});
+
+test('an uploaded PDF is split into a visible set and retains only source provenance', { skip: onlyNew }, async () => {
+    const project = await createProject();
+    const splitter = new FakeConsumer(sampleDescriptor('md-pypdf_fs', { supported_types: ['pdf'], tasks: {} }));
+    await splitter.register();
+    try {
+        await splitter.unregister();
+        const res = await upload(project['@rid'], [{ name: 'x.pdf', type: 'application/pdf', content: '%PDF-1.4' }]);
+        assert.equal(res.status, 200, res.text);
+        assert.equal(res.body['@type'], 'Set');
+        const set = res.body['@rid'];
+        const waiting = await get(`/api/projects/${stripHash(project['@rid'])}`);
+        assert.ok(waiting.body.nodes.some((node: any) => node.data.id === set && node.data.pdf_split.status === 'waiting'));
+        await splitter.register();
+        const job = await splitter.claimWait((entry) => entry.payload.output_set === set);
+        assert.equal(job.payload.role, 'pdf_intake');
+        const source = job.payload.file['@rid'];
+        assert.equal(job.payload.file.set, undefined);
+        const desk = await get(`/api/projects/${stripHash(project['@rid'])}`);
+        assert.ok(desk.body.nodes.some((node: any) => node.data.id === set && node.data.pdf_split.status === 'running'));
+        assert.ok(!desk.body.nodes.some((node: any) => node.data.id === source));
+        const page = { label: 'page_001.pdf', type: 'pdf', extension: 'pdf', page_number: 1 };
+        const send = (number: number, extra: Record<string, unknown>) => splitter.sendFile(job.payload, '%PDF-1.4', { ...page, page_number: number }, extra);
+        const partial = await send(1, { response: { page_count: 2, failed_pages: [{ page: 2 }] }, file_count: 1, file_total: 1 });
+        assert.equal(partial.status, 422, partial.text);
+        assert.equal((await get(`/api/files/${stripHash(source)}`)).status, 200);
+        assert.equal((await splitter.error(job.payload, { message: 'Page 2 failed' })).status, 200);
+        assert.equal((await splitter.complete(job.id)).status, 200);
+        assert.equal((await post(`/api/sets/${stripHash(set)}/pdf-intake/retry`)).status, 200);
+        const retry = await splitter.claimWait((entry) => entry.payload.output_set === set);
+        for (const number of [1, 2]) {
+            const result = await splitter.sendFile(retry.payload, '%PDF-1.4', { ...page, page_number: number }, {
+                response: { page_count: 2 }, file_count: number, file_total: 2,
+            });
+            assert.equal(result.status, 200, result.text);
+        }
+        assert.equal((await splitter.complete(retry.id)).status, 200);
+        assert.equal((await get(`/api/files/${stripHash(source)}`)).status, 404);
+        const listing = await get(`/api/sets/${stripHash(set)}/files`);
+        assert.deepEqual(listing.body.files.map((file: any) => [file.label, file.origin_rid]), [['x..001.pdf', source], ['x..002.pdf', source]]);
+        const pageRid = listing.body.files[0]['@rid'];
+        const ancestors = await get(`/api/files/${stripHash(pageRid)}/ancestors`);
+        assert.ok(ancestors.body.some((node: any) => node['@rid'] === source && node._file_removed));
+
+        const target = await createSet(project['@rid'], 'Existing mixed set');
+        const mixed = await upload(project['@rid'], [
+            { name: 'notes.txt', type: 'text/plain', content: 'keep this' },
+            { name: 'other.pdf', type: 'application/pdf', content: '%PDF-1.4' },
+        ], target['@rid']);
+        assert.equal(mixed.status, 200, mixed.text);
+        assert.deepEqual(mixed.body.failed, []);
+        const laterChunk = await upload(project['@rid'], [
+            { name: 'data.csv', type: 'text/csv', content: 'column\nvalue' },
+        ], target['@rid']);
+        assert.equal(laterChunk.status, 200, laterChunk.text);
+        const other = await splitter.claimWait((entry) => entry.payload.output_set === target['@rid']);
+        const result = await splitter.sendFile(other.payload, '%PDF-1.4', page, { response: { page_count: 1 }, file_count: 1, file_total: 1 });
+        assert.equal(result.status, 200, result.text);
+        assert.equal((await splitter.complete(other.id)).status, 200);
+        const targetFiles = await get(`/api/sets/${stripHash(target['@rid'])}/files`);
+        assert.deepEqual(targetFiles.body.files.map((file: any) => file.label).sort(), ['data.csv', 'notes.txt', 'other..001.pdf']);
+    } finally {
+        await splitter.unregister();
+    }
 });
 
 test('upload to an unknown or foreign project is 404', async () => {

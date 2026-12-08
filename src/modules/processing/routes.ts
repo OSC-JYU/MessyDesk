@@ -6,6 +6,7 @@ import { BatchState } from '../batches/batch-state.ts';
 import { API_KEY_HEADER, InvalidApiKeyError, apiKeyFromHeader } from '../secrets/vault.ts';
 import { tryRid } from '../../platform/ids.ts';
 import { readJson } from '../../platform/storage/fsutil.ts';
+import { ROLE } from '../../shared/service-ids.ts';
 import path from 'node:path';
 
 const SERVICE_ONLY = { auth: { strategy: 'service' } };
@@ -227,6 +228,10 @@ export function processingRoutes({ processing, queue, batches, sse, access, resu
                 if (!topic || !adapterId) throw Boom.badRequest('topic and adapter_id are required');
                 const job = queue.claim(topic, adapterId);
                 if (!job) return { job: null };
+                if (job.payload?.role === ROLE.PDF_INTAKE && !(await results.startIntake(job.payload))) {
+                    queue.complete(job.id, adapterId);
+                    return { job: null };
+                }
                 // Token limits are checked again here, so a running batch stops at the limit.
                 const overBudget = await tokenBudget.check(job.payload).catch(() => null);
                 if (!overBudget) return { job };

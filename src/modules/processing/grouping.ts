@@ -14,6 +14,11 @@ export interface FileGroup {
     files: any[];
 }
 
+export function isPdfPage(file: any): boolean {
+    return file?.type === FILE_TYPE.PDF && file.pdf_source !== true
+        && Number.isSafeInteger(Number(file.page_number)) && Number(file.page_number) > 0;
+}
+
 function sortName(file: any): string {
     if (file?.original_filename) return String(file.original_filename).toLowerCase();
     if (file?.label) return String(file.label).toLowerCase();
@@ -33,12 +38,24 @@ export function sortFiles(files: any[]): any[] {
     });
 }
 
+export function pdfPageGroups(files: any[]): Map<string, any[]> {
+    const groups = new Map<string, any[]>();
+    for (const file of sortFiles(files.filter(isPdfPage))) {
+        const source = tryRid(file.origin_rid);
+        if (!source) continue;
+        const group = groups.get(source) || [];
+        group.push(file);
+        groups.set(source, group);
+    }
+    return groups;
+}
+
 const TEXT_SOURCE_EXTENSIONS = new Set(['txt', 'md', 'html']);
 
 /** A source document for text: an uploaded PDF, or an uploaded text file (txt, md, html). */
 function isTextSource(file: any, hasParent: boolean): boolean {
     const type = String(file?.type || '').toLowerCase();
-    if (type === FILE_TYPE.ORIGINAL_PDF) return true;
+    if (type === FILE_TYPE.ORIGINAL_PDF || (type === FILE_TYPE.PDF && file?.pdf_source === true)) return true;
     return type === 'text' && !hasParent && TEXT_SOURCE_EXTENSIONS.has(String(file?.extension || '').toLowerCase());
 }
 
@@ -55,7 +72,7 @@ export async function groupByRootSource(db: ArcadeClient, files: any[], boundary
     }
     const parent = new Map<string, string>();
     const meta = new Map<string, any>();
-    for (const [rid, file] of byRid) meta.set(rid, { '@rid': rid, label: file.label, type: file.type, path: file.path, original_filename: file.original_filename, extension: file.extension });
+    for (const [rid, file] of byRid) meta.set(rid, { '@rid': rid, label: file.label, type: file.type, pdf_source: file.pdf_source, path: file.path, original_filename: file.original_filename, extension: file.extension });
 
     let frontier = [...byRid.keys()];
     const visited = new Set<string>();
@@ -74,8 +91,8 @@ export async function groupByRootSource(db: ArcadeClient, files: any[], boundary
         }
         const missing = [...new Set(sources)].filter((r) => !meta.has(r));
         if (missing.length) {
-            for (const row of await db.rowsByRids('@rid AS rid, label, type, path, original_filename, extension', missing, "@type = 'File'")) {
-                meta.set(row.rid, { '@rid': row.rid, label: row.label, type: row.type, path: row.path, original_filename: row.original_filename, extension: row.extension });
+            for (const row of await db.rowsByRids('@rid AS rid, label, type, pdf_source, path, original_filename, extension', missing, "@type = 'File'")) {
+                meta.set(row.rid, { '@rid': row.rid, label: row.label, type: row.type, pdf_source: row.pdf_source, path: row.path, original_filename: row.original_filename, extension: row.extension });
             }
         }
     }

@@ -2,8 +2,9 @@
 
 **Status**: Implemented (2026-11-05)  
 **Date**: 2026-11-05  
-**Depends on**: [pdf-split-as-cruncher](pdf-split-as-cruncher.md)  
 **Affects**: MessyDesk (backend), MessyDesk-UI
+
+**Follow-up**: [Split PDFs on Upload](pdf-split-on-upload.md) keeps a hidden source File node for this grouping and lineage.
 
 ## Problem
 

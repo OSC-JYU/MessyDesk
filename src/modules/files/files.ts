@@ -21,6 +21,7 @@ import type { ServiceRegistry } from '../services/registry.ts';
 import type { TagsService } from '../tags/tags.ts';
 import type { ThumbnailService } from '../thumbnails/thumbnails.ts';
 import { TEXT_LIKE_TYPES, detectType, imageMetadata, setTextSamples, textDescription } from './metadata.ts';
+import type { PdfIntake } from './pdf-intake.ts';
 
 export interface UploadPart extends Readable {
     hapi: { filename: string; headers: Record<string, string> };
@@ -43,11 +44,12 @@ export class FilesService {
     private readonly sse: SseHub;
     private readonly apiUrl: string;
     private readonly maxVersionTextBytes: number;
+    private readonly pdfIntake: PdfIntake;
 
     constructor(deps: {
         db: ArcadeClient; store: GraphStore; layout: DataLayout; access: AccessService; nodes: NodesService; tags: TagsService;
         thumbnails: ThumbnailService; registry: ServiceRegistry; deskGraph: DeskGraph; sse: SseHub;
-        apiUrl: string; maxVersionTextBytes: number;
+        apiUrl: string; maxVersionTextBytes: number; pdfIntake: PdfIntake;
     }) {
         this.db = deps.db;
         this.store = deps.store;
@@ -61,6 +63,7 @@ export class FilesService {
         this.sse = deps.sse;
         this.apiUrl = deps.apiUrl;
         this.maxVersionTextBytes = deps.maxVersionTextBytes;
+        this.pdfIntake = deps.pdfIntake;
     }
 
     /** The node a user may see, with `project_rid`; a Set also gets its member types and extensions. */
@@ -73,6 +76,14 @@ export class FilesService {
             const rows = await this.db.rows('SELECT DISTINCT extension AS extension_group, type AS type_group FROM File WHERE set = :set', { set: node['@rid'] });
             node.extensions = rows.map((r) => r.extension_group);
             node.types = rows.map((r) => r.type_group);
+            if (node.types.includes(FILE_TYPE.PDF)) {
+                const pages = await this.db.first('SELECT origin_rid FROM File WHERE set = :set AND type = :type AND page_number > 0 LIMIT 1', { set: node['@rid'], type: FILE_TYPE.PDF });
+                node.has_pdf_pages = Boolean(pages);
+                node.has_joinable_pdf_pages = Boolean(pages?.origin_rid) || Boolean(pages && await this.db.first(
+                    'SELECT origin_rid FROM File WHERE set = :set AND type = :type AND page_number > 0 AND origin_rid IS NOT NULL LIMIT 1',
+                    { set: node['@rid'], type: FILE_TYPE.PDF },
+                ));
+            }
             return node;
         }
         if (type === 'File' || type === 'Source') return node;
@@ -85,31 +96,52 @@ export class FilesService {
         await this.access.requireEditableProject(projectRid, userRid);
         const project = toRid(projectRid);
         if (!parts.length) throw Boom.badRequest('No file uploaded');
-        if (parts.length > 1 && !setParam) throw Boom.badRequest('Multiple file upload is only supported when uploading into a Set');
+        const typesByPart = parts.map((part) => detectType(part.hapi?.filename, part.hapi?.headers?.['content-type']));
+        const hasPdf = typesByPart.includes(FILE_TYPE.PDF);
+        if (parts.length > 1 && !setParam && !hasPdf) throw Boom.badRequest('Multiple file upload is only supported when uploading into a Set');
 
+        let acceptMixed = hasPdf;
         let requiredType: string | null = null;
         if (setParam) {
             const set = await this.metadata(setParam, userRid);
-            if (!set || set['@type'] !== 'Set') throw Boom.notFound('Set not found');
+            if (!set || set['@type'] !== 'Set' || set.project_rid !== project) throw Boom.notFound('Set not found');
             // A batch can't be re-run or extended, so a set used as batch input is locked.
             if ((await this.deskGraph.processedSetRids([set['@rid']])).size) {
                 throw Boom.conflict('This Set has already been processed and can no longer accept new files');
             }
             const types = [...new Set((set.types || []).map((t: unknown) => String(t || '').toLowerCase()).filter(Boolean))] as string[];
-            if (types.length > 1) throw Boom.badRequest('Set contains mixed file types; new uploads are blocked until set type is normalized');
-            if (types.length === 1) requiredType = types[0];
+            acceptMixed ||= Boolean(set.pdf_split);
+            if (!acceptMixed) {
+                if (types.length > 1) throw Boom.badRequest('Set contains mixed file types; new uploads are blocked until set type is normalized');
+                if (types.length === 1) requiredType = types[0];
+            }
         }
 
+        if (hasPdf && !this.registry.get(SERVICE.PDF_SPLITTER)) {
+            throw Boom.serverUnavailable('PDF uploads require the PyPDF service. Ask an administrator to register PyPDF, then try again.');
+        }
+
+        const newSet = hasPdf && !setParam
+            ? await this.nodes.createSet(project, { label: parts.length === 1 ? parts[0].hapi.filename : 'Uploaded files' }) : null;
+        const target = newSet?.['@rid'] || (setParam ? toRid(setParam) : null);
+        if (newSet) this.sse.send(userRid, { command: 'add', type: 'set', node: newSet });
         const uploaded = [];
         const failed = [];
-        for (const part of parts) {
+        for (const [index, part] of parts.entries()) {
             const filename = part.hapi?.filename;
             try {
-                const type = detectType(filename, part.hapi?.headers?.['content-type']);
+                const type = typesByPart[index];
                 if (!type) throw Boom.badRequest(`Could not determine file type for ${filename}`);
                 if (requiredType && type.toLowerCase() !== requiredType) throw Boom.badRequest(`Set accepts only ${requiredType} files`);
-                uploaded.push(await this.uploadOne(project, setParam, part, type, userRid, opts));
-                if (!requiredType) requiredType = type.toLowerCase();
+                if (type === FILE_TYPE.PDF) {
+                    const source = await this.nodes.createOriginalFile(project, filename, type, null, true);
+                    await writeStream(part, source.path);
+                    await this.pdfIntake.enqueue(source, target, userRid);
+                    uploaded.push(newSet || { '@rid': target, '@type': 'Set', label: filename });
+                } else {
+                    uploaded.push(await this.uploadOne(project, target || undefined, part, type, userRid, opts));
+                }
+                if (!acceptMixed && !requiredType) requiredType = type.toLowerCase();
             } catch (error) {
                 part.resume();
                 failed.push({ filename: filename || null, error: (error as Error)?.message || 'Upload failed' });
@@ -149,6 +181,13 @@ export class FilesService {
     }
 
     // ---- reading -----------------------------------------------------------------------
+
+    async retryPdfIntake(setRid: string, userRid: string): Promise<{ queued: number }> {
+        const node = await this.access.findOwned(setRid, userRid);
+        if (!node || node.node['@type'] !== 'Set') throw Boom.notFound('Set not found');
+        await this.access.requireEditableProject(node.projectRid, userRid);
+        return this.pdfIntake.retry(toRid(setRid), userRid);
+    }
 
     /** GET /api/documents/{rid}: node attributes plus file-level entities. */
     async document(rid: string, userRid: string): Promise<any | null> {
@@ -296,12 +335,23 @@ export class FilesService {
     /** Adds the thumbnail url and the tags to the files of a listing. */
     private async decorate(files: any[]): Promise<void> {
         const entities = await this.tags.entitiesForFiles(files.map((f) => f['@rid']));
-        for (const file of files) {
+        await Promise.all(files.map(async (file) => {
             if (file.path && (!isPdfType(file.type) || await this.deskGraph.usePdfThumbnail(file))) {
                 file.thumb = this.apiUrl + 'api/thumbnails/' + file.path.split('/').slice(0, -1).join('/');
+                if (file.type === 'image' || isPdfType(file.type)) {
+                    const thumb = await this.thumbnails.resolve(path.join(path.dirname(file.path), 'thumbnail.jpg'));
+                    if (thumb) {
+                        try {
+                            const { mtimeMs } = await fsp.stat(thumb);
+                            file.thumbnail_version = mtimeMs;
+                        } catch (error) {
+                            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+                        }
+                    }
+                }
             }
             file.entities = entities.get(file['@rid']) || [];
-        }
+        }));
     }
 
     /**

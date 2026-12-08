@@ -18,6 +18,7 @@ import { GraphStore } from './shared/graph-store.ts';
 import { AccessService } from './modules/access/access.ts';
 import { BatchState } from './modules/batches/batch-state.ts';
 import { FilesService } from './modules/files/files.ts';
+import { PdfIntake } from './modules/files/pdf-intake.ts';
 import { DemosService } from './modules/demos/demos.ts';
 import { DemoExporter } from './modules/demos/exporter.ts';
 import { DemoImporter } from './modules/demos/importer.ts';
@@ -120,7 +121,8 @@ async function main(): Promise<void> {
     const nodes = new NodesService(db, store, layout, { log: (m) => logger.warn(m) });
     const deskGraph = new DeskGraph(db, config.apiUrl);
     const thumbnails = new ThumbnailService(publisher, layout);
-    const files = new FilesService({ db, store, layout, access, nodes, tags, thumbnails, registry, deskGraph, sse, apiUrl: config.apiUrl, maxVersionTextBytes: config.maxVersionTextBytes });
+    const pdfIntake = new PdfIntake({ db, store, publisher, registry, sse, nodes, layout });
+    const files = new FilesService({ db, store, layout, access, nodes, tags, thumbnails, registry, deskGraph, sse, pdfIntake, apiUrl: config.apiUrl, maxVersionTextBytes: config.maxVersionTextBytes });
     const batches = new BatchState(db, store);
     const tokenBudget = new TokenBudget(db);
     const secrets = new SecretVault({ idleMs: config.secretIdleMinutes * 60_000 });
@@ -154,7 +156,7 @@ async function main(): Promise<void> {
         registry,
         serviceHelp: new ServiceHelp({ dir: path.join(config.helpDir, 'services'), bundleMaxFiles: config.help.bundleMaxFiles, archiveMaxBytes: config.help.archiveMaxBytes, archiveMaxEntries: config.help.archiveMaxEntries }),
         processing, batches,
-        results: new ResultsService({ db, store, layout, nodes, batches, tags, ner, thumbnails, registry, sse, logger, apiUrl: config.apiUrl }),
+        results: new ResultsService({ db, store, layout, nodes, batches, tags, ner, thumbnails, registry, sse, pdfIntake, logger, apiUrl: config.apiUrl }),
         tags,
         ner,
         filters,
@@ -192,9 +194,14 @@ async function main(): Promise<void> {
     ]);
     await server.start();
     logger.info(`MessyDesk running at: ${server.info.uri}`);
+    const expirePdfIntake = () => pdfIntake.expireFailed((msg) => logger.warn(msg))
+        .catch((error) => logger.error(`PDF intake cleanup failed: ${error.message}`));
+    void expirePdfIntake();
+    const pdfCleanup = setInterval(expirePdfIntake, 60 * 60 * 1000).unref();
 
     const shutdown = async () => {
         logger.info('Shutting down');
+        clearInterval(pdfCleanup);
         sse.closeAll();
         await server.stop({ timeout: 5000 });
         await processing.idle();

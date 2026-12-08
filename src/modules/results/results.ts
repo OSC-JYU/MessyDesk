@@ -21,6 +21,7 @@ import { sourceFileOf, type GraphStore } from '../../shared/graph-store.ts';
 import { FILE_TYPE, ROLE, SERVICE, isPdfType } from '../../shared/service-ids.ts';
 import { BatchState } from '../batches/batch-state.ts';
 import { imageMetadata, setTextSamples, textDescription } from '../files/metadata.ts';
+import { isImportedPdf, splitPageLabel, type PdfIntake } from '../files/pdf-intake.ts';
 import { usageTime } from '../usage/token-budget.ts';
 import type { NodesService } from '../nodes/nodes.ts';
 import type { ServiceRegistry } from '../services/registry.ts';
@@ -33,6 +34,12 @@ const SPLITTERS = new Set<string>([SERVICE.PDF_SPLITTER_LEGACY, SERVICE.PDF_SPLI
 
 function lower(value: unknown): string {
     return String(value || '').toLowerCase();
+}
+
+function toProcess(message: any): string {
+    const rid = tryRid(message.process?.['@rid']);
+    if (!rid) throw Boom.badData('Missing result process');
+    return rid;
 }
 
 function isInternalVersioning(message: any): boolean {
@@ -94,6 +101,7 @@ export interface ResultDeps {
     ner: NerService;
     thumbnails: ThumbnailService;
     registry: ServiceRegistry;
+    pdfIntake: PdfIntake;
     sse: SseHub;
     logger: Logger;
     apiUrl: string;
@@ -147,7 +155,84 @@ export class ResultsService {
         const internalRotate = message?.role === ROLE.EXIF_ROTATE || isInternalVersioning(message);
         if (isRotate && internalRotate) return this.handleRotation(message, contentPath);
         if (isThumbnail(message)) return this.handleThumbnail(message, contentPath);
+        if (message.role === ROLE.PDF_INTAKE) return this.handleIntakePage(message, contentPath);
+        if (isImportedPdf(message)) return this.handleImportedPdf(message, contentPath);
         return this.handleOutput(message, contentPath);
+    }
+
+    async startIntake(message: any): Promise<boolean> {
+        return message.role !== ROLE.PDF_INTAKE || this.d.pdfIntake.start(message);
+    }
+
+    private async handleImportedPdf(message: any, contentPath: string): Promise<void> {
+        const { nodes, store, sse, pdfIntake } = this.d;
+        const importProcess = toProcess(message);
+        const project = message.file.project_rid || message.project_rid || await store.projectRidOf(importProcess);
+        const existingSet = tryRid(message.output_set);
+        const set = existingSet ? null : await nodes.createSet(project, { label: message.file.label });
+        const destination = existingSet || set['@rid'];
+        if (set) sse.send(message.userId, { command: 'add', type: 'set', node: set });
+        const key = JSON.stringify([importProcess, message.file['@rid'], message.file_count || message.current_file || 1, message.file.label]);
+        const file = await pdfIntake.acceptImported(destination, message.userId, key, contentPath, async () => {
+            const staged = await nodes.createProcessFile(importProcess, {
+                ...message, set: null, output_set: null,
+                file: { ...message.file, project_rid: project, type: FILE_TYPE.PDF, extension: 'pdf' },
+            }, '', '', true);
+            await moveFile(contentPath, staged.path);
+            return staged;
+        });
+        if (existingSet && file) await this.notifyOutput(message, file, importProcess);
+    }
+
+    private async handleIntakePage(message: any, contentPath: string): Promise<void> {
+        const { db, store, nodes, registry, thumbnails, pdfIntake } = this.d;
+        const sourceRid = tryRid(message.file?.['@rid']);
+        const set = tryRid(message.output_set);
+        const page = Number(message.file?.page_number);
+        const total = Number(message.response?.page_count);
+        if (!sourceRid || !set || !Number.isSafeInteger(page) || page < 1 || !Number.isSafeInteger(total) || page > total) {
+            throw Boom.badData('Invalid PDF intake page result');
+        }
+        await pdfIntake.inSet(set, async () => {
+            const source = await store.getNode(sourceRid);
+            if (!source?.pdf_source || source.pdf_split_set !== set) throw Boom.badData('PDF intake source not found in destination set');
+            if (source.pdf_split_status === 'done') {
+                await fsp.rm(contentPath, { force: true });
+                return;
+            }
+            const previous = await db.first('SELECT FROM File WHERE set = :set AND origin_rid = :source AND page_number = :page AND type = :type', {
+                set, source: sourceRid, page, type: FILE_TYPE.PDF,
+            });
+            const label = splitPageLabel(source.original_filename || source.label, page);
+            const file = previous || await nodes.createProcessFile(toProcess(message), {
+                ...message, file: { ...message.file, type: FILE_TYPE.PDF, extension: 'pdf', label, page_number: page },
+            }, '', '');
+            if (file.metadata && await exists(file.path)) {
+                await fsp.rm(contentPath, { force: true });
+            } else {
+                await moveFile(contentPath, file.path);
+                const stats = await fsp.stat(file.path);
+                file.metadata = { size: Math.round(stats.size / 1024 / 1024 * 100) / 100 };
+                await store.setAttribute(file['@rid'], 'metadata', file.metadata);
+                if (registry.hasActiveConsumer(SERVICE.POPPLER)) await thumbnails.forSplitPage(file, message);
+            }
+            const saved = Number((await db.first('SELECT count(*) AS n FROM File WHERE set = :set AND origin_rid = :source AND page_number BETWEEN 1 AND :total AND type = :type AND metadata IS NOT NULL', {
+                set, source: sourceRid, total, type: FILE_TYPE.PDF,
+            }))?.n || 0);
+            if (saved === total) {
+                await nodes.updateFileCount(set, 'later');
+                await nodes.flushSetManifest(set);
+                await pdfIntake.removeBytes(source);
+                await store.setAttributes(sourceRid, { pdf_split_status: 'done', pdf_split_pages: total, pdf_split_saved: saved, _file_removed: true });
+            } else {
+                await store.setAttributes(sourceRid, { pdf_split_status: 'running', pdf_split_pages: total, pdf_split_saved: saved });
+            }
+            await pdfIntake.refresh(set, message.userId);
+            if (saved < total && Number(message.file_count) === Number(message.file_total)) {
+                const missing = message.response?.failed_pages?.map((failure: { page: number }) => failure.page).slice(0, 20);
+                throw Boom.badData(`Saved ${saved} of ${total} pages${missing?.length ? `; failed pages: ${missing.join(', ')}` : ''}`);
+            }
+        });
     }
 
     /** The EXIF-rotated image replaces the original (kept as original.<ext>). */
@@ -164,7 +249,7 @@ export class ResultsService {
     }
 
     private async setPreviewPaths(setRid: string, version: number): Promise<string[]> {
-        const rows = await this.d.db.rows('SELECT @rid AS rid, path, type, metadata FROM File WHERE set = :set ORDER BY label LIMIT 20', { set: setRid });
+        const rows = await this.d.db.rows('SELECT @rid AS rid, path, type, metadata, page_number FROM File WHERE set = :set ORDER BY label LIMIT 20', { set: setRid });
         const thumbs: string[] = [];
         for (const item of rows) {
             if (item.type !== 'image' && !isPdfType(item.type)) continue;
@@ -181,6 +266,7 @@ export class ResultsService {
 
     private async pdfHasThumbnail(file: any): Promise<boolean> {
         if (file?.type === FILE_TYPE.ORIGINAL_PDF) return false;
+        if (!(Number(file.page_number) > 0)) return false;
         const pages = Number(file?.metadata?.page_count);
         if (Number.isFinite(pages) && pages > 1) return false;
         const rid = tryRid(file.rid || file['@rid']);
@@ -236,9 +322,7 @@ export class ResultsService {
         if (message.output_set && rootSource && Number(message?.current_file || 0) >= Number(message?.total_files || 0)) {
             if (await batches.outputFor(message.process['@rid'], rootSource, message.output_set)) return; // a retry of a finished group
         }
-        // Only the splitter makes `pdf` (one page); any other PDF output is an original.
         const splitOutput = isSplitPdfOutput(message);
-        if (message.file.type === FILE_TYPE.PDF && !splitOutput) message.file.type = FILE_TYPE.ORIGINAL_PDF;
         const refRid = referenceRid(message);
         const refNode = refRid ? await store.getNode(refRid) : null;
         if (refRid && !refNode) throw Boom.badData(`Reference source file not found: ${refRid}`);
@@ -390,6 +474,7 @@ export class ResultsService {
 
     /** /done: a job finished without (more) output files. */
     async handleDone(message: any): Promise<void> {
+        if (message.role === ROLE.PDF_INTAKE) throw Boom.badData('PDF splitter returned no pages');
         const { batches, store, sse } = this.d;
         const target = message?.process?.['@rid'] || message?.file?.['@rid'];
         if (!target) {
@@ -422,6 +507,22 @@ export class ResultsService {
     async handleError(error: any, message: any): Promise<void> {
         const { logger, batches, nodes, sse, db } = this.d;
         const role = lower(message?.role);
+        if (role === ROLE.PDF_INTAKE) {
+            const set = tryRid(message.output_set);
+            const source = tryRid(message.file?.['@rid']);
+            if (!set || !source) throw Boom.badData('Missing PDF intake error context');
+            let detail;
+            if (typeof error?.details === 'string') {
+                try { detail = JSON.parse(error.details); } catch { detail = { message: error.details }; }
+            }
+            const reason = String(detail?.detail || detail?.message || error?.message || error?.error || error || 'Split failed');
+            logger.error('PDF intake failed', { source, set, reason });
+            await this.d.pdfIntake.inSet(set, async () => {
+                const file = await this.d.store.getNode(source);
+                if (file && file.pdf_split_status !== 'done') await this.d.pdfIntake.fail(file, set, message.userId, reason);
+            });
+            return;
+        }
         const thumbnailFailure = role === ROLE.THUMBNAIL || role === ROLE.THUMBNAILS || message?.task?.id === 'thumbnail'
             || message?.topic?.id === SERVICE.THUMBNAILER || message?.service?.id === SERVICE.THUMBNAILER;
         const marker = lower(message?.process?.kind || (typeof message?.process === 'string' ? message.process : ''));
@@ -469,9 +570,11 @@ export class ResultsService {
     private async finishSplit(message: any): Promise<void> {
         const keep = [false, 'false'].includes(message?.task?.params?.delete_original);
         const sourceRid = tryRid(message?.file?.['@rid']);
-        if (keep || !sourceRid) return;
+        const failedPages = message?.response?.failed_pages;
+        if (keep || !sourceRid || (Array.isArray(failedPages) && failedPages.length)) return;
         const original = await this.d.store.getNode(sourceRid);
-        if (original?.path) await fsp.rm(original.path, { force: true }).catch(() => {});
+        if (!original?.path) throw new Error(`Split source ${sourceRid} has no file path`);
+        await fsp.rm(original.path, { force: true });
         await this.d.store.setAttribute(sourceRid, '_file_removed', true);
         if (message.userId) this.d.sse.send(message.userId, { command: 'update', target: sourceRid, node: { _file_removed: true } });
     }

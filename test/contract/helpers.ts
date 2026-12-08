@@ -245,7 +245,7 @@ export class FakeConsumer {
     }
 
     /** Sends one output file like the `elg` adapter (`sendFile`/`sendTextFile`). */
-    sendFile(msg: any, content: string | Uint8Array, out: { label: string; type: string; extension: string }, extra: Record<string, unknown> = {}) {
+    sendFile(msg: any, content: string | Uint8Array, out: { label: string; type: string; extension: string; page_number?: number }, extra: Record<string, unknown> = {}) {
         const message = { ...msg, ...extra, file: { ...msg.file, ...out } };
         const form = new FormData();
         form.append('content', new Blob([content as BlobPart]), out.label);
