@@ -12,6 +12,7 @@
     <article class="content">
       <h1>ZIP File Handling</h1>
 <p>MessyDesk handles ZIP archives differently than typical file managers. When you import a <code>.zip</code> file into your project graph, its contents are not extracted automatically. To access the files inside, you must explicitly connect an <strong>Unzip</strong> cruncher to the archive node.</p>
+<p>PDFs extracted by <strong>Unzip</strong> are automatically split into pages in the Unzip output set. See <a href="/help/pdf-handling">PDF Handling</a>.</p>
 <p><img src="/api/help/images/unzip.jpg" alt="Visual representation of a ZIP file branching into two separate Unzip crunchers based on file type"></p>
 <h2>Why this step? Why not extract automatically?</h2>
 <p>ZIP archives—especially historical or legacy research datasets—often contain a messy mix of different file formats. Because MessyDesk workflows are heavily type-dependent, it is usually inefficient to dump everything into a single folder. </p>

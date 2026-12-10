@@ -1,7 +1,7 @@
 IMAGES := $(shell docker images -f "dangling=true" -q)
 CONTAINERS := $(shell docker ps -a -q -f status=exited)
 VOLUME := md-main
-VERSION := 0.2
+VERSION := 0.3.0
 REPOSITORY := localhost
 IMAGE := messydesk
 

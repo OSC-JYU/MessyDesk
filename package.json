@@ -1,6 +1,6 @@
 {
   "name": "messydesk",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "MessyDesk backend: desktop for digital humanities",
   "type": "module",
   "private": true,
