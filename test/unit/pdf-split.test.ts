@@ -13,13 +13,22 @@ import { pageInRange, parsePageRange } from '../../src/shared/page-range.ts';
 function fakes() {
     const attrs: Record<string, any> = {};
     const sent: any[] = [];
+    const failures: string[] = [];
     const store = {
         getNode: async (rid: string) => attrs[rid] ?? null,
         setAttributes: async (rid: string, patch: any) => { attrs[rid] = { ...(attrs[rid] || {}), ...patch }; },
         setAttribute: async (rid: string, key: string, value: any) => { attrs[rid] = { ...(attrs[rid] || {}), [key]: value }; },
     };
-    const results: any = new ResultsService({ store, sse: { send: (user: string, data: any) => { sent.push({ user, data }); return true; } } } as any);
-    return { results, attrs, sent };
+    const results: any = new ResultsService({
+        store,
+        sse: { send: (user: string, data: any) => { sent.push({ user, data }); return true; } },
+        logger: { error: () => {} },
+        pdfIntake: {
+            inSet: async (_set: string, run: () => Promise<void>) => run(),
+            fail: async (_file: unknown, _set: string, _user: string, reason: string) => { failures.push(reason); },
+        },
+    } as any);
+    return { results, attrs, sent, failures };
 }
 
 test('failed pages are recorded once on the split process', async () => {
@@ -35,6 +44,25 @@ test('failed pages are recorded once on the split process', async () => {
     assert.equal(sent.length, 1);
     await results.reportFailedPages({ response: { failed_pages: [] } }, '#30:2');
     assert.equal(attrs['#30:2'], undefined);
+});
+
+test('PDF intake rejects callbacks with missing or inconsistent page metadata', async () => {
+    const { results } = fakes();
+    const message = { role: 'pdf_intake', output_set: '#30:1', file: { '@rid': '#80:1', page_number: 1 } };
+    await assert.rejects(results.handleFile({ ...message, file: { '@rid': '#80:1' } }, 'page.pdf'), /file\.page_number must be a positive integer/);
+    await assert.rejects(results.handleFile(message, 'page.pdf'), /response\.page_count must be a positive integer/);
+    await assert.rejects(results.handleFile({
+        ...message, file: { ...message.file, page_number: 2 }, response: { page_count: 1 },
+    }, 'page.pdf'), /file\.page_number exceeds response\.page_count/);
+});
+
+test('PDF intake stores a readable failure from legacy and current consumers', async () => {
+    const { results, attrs, failures } = fakes();
+    attrs['#80:1'] = { pdf_split_status: 'running' };
+    const message = { role: 'pdf_intake', output_set: '#30:1', file: { '@rid': '#80:1' }, userId: '#16:0' };
+    await results.handleError({ error: { message: 'Legacy failure' } }, message);
+    await results.handleError({ message: 'Response code 422', details: '{"message":"Invalid PDF intake page result"}' }, message);
+    assert.deepEqual(failures, ['Legacy failure', 'Invalid PDF intake page result']);
 });
 
 test('page ranges', () => {

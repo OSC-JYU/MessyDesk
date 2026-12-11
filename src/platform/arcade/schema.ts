@@ -31,13 +31,11 @@ function createdDefault(legacy: boolean): string {
 }
 
 function createdProperties(legacy: boolean): string[] {
-    return [
-        "CREATE PROPERTY Project.label IF NOT EXISTS STRING (mandatory true, notnull true)",
-        ...CREATED_TYPES.map((type) => `CREATE PROPERTY ${type}.created IF NOT EXISTS DATETIME (readonly, default ${createdDefault(legacy)})`),
-    ];
+    return CREATED_TYPES.map((type) => `CREATE PROPERTY ${type}.created IF NOT EXISTS DATETIME (readonly, default ${createdDefault(legacy)})`);
 }
 
 const PROPERTIES = [
+    'CREATE PROPERTY Project.label IF NOT EXISTS STRING (mandatory true, notnull true)',
     'CREATE PROPERTY File.project_rid IF NOT EXISTS STRING',
     'CREATE PROPERTY File.set IF NOT EXISTS STRING',
     'CREATE PROPERTY File.uuid IF NOT EXISTS STRING',
@@ -135,7 +133,7 @@ export async function ensureDatabase(db: ArcadeClient, log: (m: string) => void)
     return true;
 }
 
-export async function ensureSchema(db: ArcadeClient, log: (m: string) => void): Promise<void> {
+export async function ensureSchema(db: Pick<ArcadeClient, 'sql' | 'ensureIndex' | 'legacy'>, log: (m: string) => void): Promise<void> {
     for (const type of VERTEX_TYPES) await quietly(() => db.sql(`CREATE VERTEX TYPE ${type} IF NOT EXISTS BUCKETS ${BUCKETS}`, undefined, { quiet: true }), log, type);
     for (const type of DOCUMENT_TYPES) await quietly(() => db.sql(`CREATE DOCUMENT TYPE ${type} IF NOT EXISTS BUCKETS ${BUCKETS}`, undefined, { quiet: true }), log, type);
     for (const type of EDGE_TYPES) await quietly(() => db.sql(`CREATE EDGE TYPE ${type} IF NOT EXISTS BUCKETS ${BUCKETS}`, undefined, { quiet: true }), log, type);

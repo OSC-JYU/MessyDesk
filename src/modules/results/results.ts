@@ -190,9 +190,12 @@ export class ResultsService {
         const set = tryRid(message.output_set);
         const page = Number(message.file?.page_number);
         const total = Number(message.response?.page_count);
-        if (!sourceRid || !set || !Number.isSafeInteger(page) || page < 1 || !Number.isSafeInteger(total) || page > total) {
-            throw Boom.badData('Invalid PDF intake page result');
-        }
+        const invalid = (field: string) => Boom.badData(`Invalid PDF intake page result: ${field}`);
+        if (!sourceRid) throw invalid('file.@rid must identify the source PDF');
+        if (!set) throw invalid('output_set must identify the destination set');
+        if (!Number.isSafeInteger(page) || page < 1) throw invalid('file.page_number must be a positive integer');
+        if (!Number.isSafeInteger(total) || total < 1) throw invalid('response.page_count must be a positive integer');
+        if (page > total) throw invalid('file.page_number exceeds response.page_count');
         await pdfIntake.inSet(set, async () => {
             const source = await store.getNode(sourceRid);
             if (!source?.pdf_source || source.pdf_split_set !== set) throw Boom.badData('PDF intake source not found in destination set');
@@ -511,11 +514,12 @@ export class ResultsService {
             const set = tryRid(message.output_set);
             const source = tryRid(message.file?.['@rid']);
             if (!set || !source) throw Boom.badData('Missing PDF intake error context');
-            let detail;
+            let detail = error?.details;
             if (typeof error?.details === 'string') {
                 try { detail = JSON.parse(error.details); } catch { detail = { message: error.details }; }
             }
-            const reason = String(detail?.detail || detail?.message || error?.message || error?.error || error || 'Split failed');
+            const reason = [detail?.detail, detail?.message, error?.message, error?.error?.message, error?.error, error]
+                .find((value): value is string => typeof value === 'string' && value.trim().length > 0) || 'Split failed';
             logger.error('PDF intake failed', { source, set, reason });
             await this.d.pdfIntake.inSet(set, async () => {
                 const file = await this.d.store.getNode(source);

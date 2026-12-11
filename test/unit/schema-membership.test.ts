@@ -1,7 +1,27 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { ArcadeClient } from '../../src/platform/arcade/client.ts';
-import { backfillProjectMemberships } from '../../src/platform/arcade/schema.ts';
+import { backfillProjectMemberships, ensureSchema } from '../../src/platform/arcade/schema.ts';
+
+test('startup can index Project.label on an existing legacy database without the property', async () => {
+    let hasLabel = false;
+    let hasIndex = false;
+    const warnings: string[] = [];
+    await ensureSchema({
+        legacy: true,
+        sql: async (command) => {
+            if (command.startsWith('CREATE PROPERTY Project.label IF NOT EXISTS STRING')) hasLabel = true;
+            return { result: [] };
+        },
+        ensureIndex: async (type, property) => {
+            if (type !== 'Project' || property !== 'label') return;
+            if (!hasLabel) throw new Error('The property does not exist');
+            hasIndex = true;
+        },
+    }, (warning) => warnings.push(warning));
+    assert.deepEqual(warnings, []);
+    assert.ok(hasIndex);
+});
 
 test('startup backfill creates membership schema and promotes legacy owners', async () => {
     const statements: string[] = [];

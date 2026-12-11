@@ -111,7 +111,7 @@ export class ProjectCovers {
         const project = await this.db.firstByRid<any>('cover_upload', rid, "@type = 'Project'");
         const name = project?.cover_upload;
         if (!name || !COVER_FILE.test(name)) return null;
-        return { file: path.join(this.layout.projectDir(rid), name), type: MIME_OF_EXTENSION[name.split('.')[1]] };
+        return { file: path.resolve(this.layout.projectDir(rid), name), type: MIME_OF_EXTENSION[name.split('.')[1]] };
     }
 
     /** The image for a demo made from this desk: the upload, or the thumbnail of the cover file. */

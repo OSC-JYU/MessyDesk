@@ -36,7 +36,7 @@ Auth: **user** = `mail` header (or dev mode), **admin** = user with `access: adm
 | PUT | `/api/projects/{rid}/cover` | user | image body (PNG, JPEG, WebP, at most 2 MB): the uploaded cover, kept as `cover.<ext>` in the desk directory |
 | PUT | `/api/projects/{rid}/cover-file` | user | `{file}`: an image file of the desk whose thumbnail is the cover; 404 for other desks' files, 400 for non-images |
 | DELETE | `/api/projects/{rid}/cover` | user | back to the default, the first image of the desk |
-| GET | `/api/projects/{rid}/cover` | user | the uploaded cover; 404 when there is none |
+| GET | `/api/projects/{rid}/cover` | user | the uploaded cover, read from `DATA_DIR` (absolute or relative to the backend working directory), not the static UI directory; 404 when there is none |
 | POST | `/api/projects/{rid}/sets` | user | create a set |
 | POST | `/api/projects/{rid}/sources` | user | create a Source; queues `init` to `md-<type>` |
 | POST | `/api/projects/{rid}/reindex-search` | user | drop the desk's search docs and re-queue indexing |

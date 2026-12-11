@@ -26,6 +26,8 @@ Keep pages already saved and allow retry while the staged original is available.
 
 With no shared storage, the HTTP consumer stages each returned page locally for the multipart callback, preserves the split metadata, and removes the temporary copy after the callback attempt.
 
+When upgrading an installation, deploy a splitter that emits `page_number` for each output and `page_count` for the whole split (MD-pypdf_fs commit `7dca5dc` or later), and a consumer that preserves them as `file.page_number` and `response.page_count` (MD-consumers commit `6d5eb4f` or later for HTTP intake). Older workers can return a PDF page whose callback is rejected with HTTP 422. After updating the workers, use the set's PDF intake retry while the staged original is still available.
+
 ## Lineage and grouping
 
 The hidden source node is a provenance record, not a reconstruction of the deleted original. Existing lineage traversal and the grouped set browser should continue to identify it as the source for every page and descendant. Hide the source only in normal desk and set views: do not filter it from lineage traversal or source grouping.
