@@ -9,6 +9,7 @@ import { ensureDir, writeJson } from '../../platform/storage/fsutil.ts';
 import { EDGE, type GraphStore } from '../../shared/graph-store.ts';
 import { FILE_TYPE } from '../../shared/service-ids.ts';
 import { paramsSummaryJson } from './params-summary.ts';
+import { runSettings } from './run-settings.ts';
 
 export interface MessageLike {
     file: any;
@@ -201,6 +202,7 @@ export class NodesService {
         if (!msg.task) throw new Error('Task not found in message');
         const fileRid = msg.file['@rid'];
         const attrs: Record<string, unknown> = { label: msg.task.name, service: msg.service?.name };
+        attrs.run_settings_json = JSON.stringify(runSettings(msg.task));
         if (msg.service?.id) attrs.service_id = msg.service.id;
         if (msg.task.id) attrs.task = msg.task.id;
         if (msg.task.info) attrs.info = msg.task.info;
@@ -228,8 +230,10 @@ export class NodesService {
     /** SetProcess plus its output Set for set-to-set batches (createSetAndProcessNodes). */
     async createSetProcessWithOutput(service: any, task: any, input: any, outputSet: boolean): Promise<{ process: any; set: any }> {
         const attrs: Record<string, unknown> = { label: task.name, path: '', service: service.name };
+        attrs.run_settings_json = JSON.stringify(runSettings(task));
         if (input.project_rid) attrs.project_rid = input.project_rid;
         if (task.info) attrs.info = task.info;
+        if (task.description) attrs.description = task.description;
         if (task.model?.id) attrs.model = task.model.id;
         if (task.model?.version) attrs.model_version = task.model.version;
         if (task.model?.family) attrs.model_family = task.model.family;
@@ -257,9 +261,11 @@ export class NodesService {
     async createManyToOneProcess(label: string, service: any, task: any, input: any): Promise<any> {
         const processLabel = String(label || task?.name || task?.id || service?.name || 'Process').trim() || 'Process';
         const attrs: Record<string, unknown> = { label: processLabel, path: '', service: service.name };
+        attrs.run_settings_json = JSON.stringify(runSettings(task));
         if (input.project_rid) attrs.project_rid = input.project_rid;
         if (task.info) attrs.info = task.info;
         else if (task.description) attrs.info = task.description;
+        if (task.description) attrs.description = task.description;
         if (task.model?.id) attrs.model = task.model.id;
         if (task.model?.version) attrs.model_version = task.model.version;
         if (task.model?.family) attrs.model_family = task.model.family;

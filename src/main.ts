@@ -52,6 +52,7 @@ import { loadFilters } from './modules/services/matching.ts';
 import { ServiceRegistry } from './modules/services/registry.ts';
 import { serviceRoutes } from './modules/services/routes.ts';
 import { ZipJobs } from './modules/sets/zip-jobs.ts';
+import { ZipLineage } from './modules/sets/zip-lineage.ts';
 import { NerService } from './modules/tags/ner.ts';
 import { SetMerge } from './modules/sets/merge.ts';
 import { setRoutes } from './modules/sets/routes.ts';
@@ -152,7 +153,7 @@ async function main(): Promise<void> {
         deskGraph, nodes, graph, deletes, files, thumbnails,
         semantic: new SemanticSearch({ db, access, registry, publisher, sse, layout, logger }),
         setMerge: new SetMerge(db, store, layout, access, nodes),
-        zipJobs: new ZipJobs(layout, files, publisher, config.setZipJobTtlMs, registry),
+        zipJobs: new ZipJobs(layout, files, publisher, config.setZipJobTtlMs, new ZipLineage(db, access, layout), registry),
         registry,
         serviceHelp: new ServiceHelp({ dir: path.join(config.helpDir, 'services'), bundleMaxFiles: config.help.bundleMaxFiles, archiveMaxBytes: config.help.archiveMaxBytes, archiveMaxEntries: config.help.archiveMaxEntries }),
         processing, batches,

@@ -12,6 +12,7 @@ import { SERVICE } from '../../shared/service-ids.ts';
 import type { FilesService } from '../files/files.ts';
 import type { Publisher } from '../queue/publisher.ts';
 import type { ServiceRegistry } from '../services/registry.ts';
+import type { ZipLineage } from './zip-lineage.ts';
 
 export interface ZipJob {
     id: string;
@@ -28,13 +29,15 @@ export class ZipJobs {
     private readonly files: FilesService;
     private readonly publisher: Publisher;
     private readonly ttlMs: number;
+    private readonly lineage: ZipLineage;
     private readonly registry: ServiceRegistry | null;
 
-    constructor(layout: DataLayout, files: FilesService, publisher: Publisher, ttlMs: number, registry: ServiceRegistry | null = null) {
+    constructor(layout: DataLayout, files: FilesService, publisher: Publisher, ttlMs: number, lineage: ZipLineage, registry: ServiceRegistry | null = null) {
         this.layout = layout;
         this.files = files;
         this.publisher = publisher;
         this.ttlMs = ttlMs;
+        this.lineage = lineage;
         this.registry = registry;
     }
 
@@ -56,6 +59,12 @@ export class ZipJobs {
         if (this.registry && !this.registry.hasActiveConsumer(SERVICE.ZIP)) {
             throw Boom.serverUnavailable(`Set ZIP needs the ${SERVICE.ZIP} service, which is not running`);
         }
+        const service = this.registry?.get(SERVICE.ZIP);
+        const storage = String(service?.storage_mode || service?.adapter || '').toLowerCase();
+        if (storage === 'http' || storage === 'elg') {
+            throw Boom.serverUnavailable(`Set ZIP needs ${SERVICE.ZIP} in disk mode. Set MD_PATH to the MessyDesk root containing the shared data/ directory.`);
+        }
+        const readme = await this.lineage.describe(setRid, listing.files.map((file: { '@rid': string }) => file['@rid']), userRid);
         const id = randomUUID();
         const name = `files_${stripHash(setRid).replace(':', '_')}_${id.slice(0, 8)}.zip`;
         const job: ZipJob = { id, set_rid: setRid, user_rid: userRid, status: 'queued', requested_at: Date.now(), zip_output_name: name, zip_path: path.resolve(this.layout.tmpDir, name) };
@@ -67,6 +76,7 @@ export class ZipJobs {
             set_rid: setRid,
             db_name: path.basename(this.layout.dataDir),
             zip_output_name: name,
+            readme_markdown: readme,
             set_files: files.map((f: any) => ({ '@rid': f['@rid'], path: f.path, label: f.label, original_filename: f.original_filename })),
             userId: userRid,
         });

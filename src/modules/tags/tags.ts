@@ -66,6 +66,7 @@ export interface LinkMeta {
     service_id?: string | null;
     task?: string | null;
     model?: string | null;
+    process_rid?: string | null;
     confidence?: number | null;
 }
 
@@ -74,9 +75,14 @@ function ridList(values: unknown): string[] {
     return [...new Set(list.map((v) => tryRid(String(v).trim())).filter((v): v is NonNullable<typeof v> => Boolean(v)))];
 }
 
-/** Which run made a machine tag: service, task and model (the model id, when the run had one). */
-function runOf(message: any): { service_id: string | null; task: string | null; model: string | null } {
-    return { service_id: message.service?.id || null, task: message.task?.id || null, model: message.task?.model?.id || null };
+/** Keep the creating run without changing how repeated tags are deduplicated. */
+function runOf(message: any): Pick<LinkMeta, 'service_id' | 'task' | 'model' | 'process_rid'> {
+    return {
+        service_id: message.service?.id || null,
+        task: message.task?.id || null,
+        model: message.task?.model?.id || null,
+        process_rid: tryRid(message.process?.['@rid']) ?? tryRid(message.set_process),
+    };
 }
 
 export function projectRidsFrom(options: { project_rid?: unknown; project_rids?: unknown }): string[] {
@@ -568,10 +574,11 @@ export class TagsService {
         const existing = await this.db.first(`SELECT @rid AS rid FROM TagLink WHERE ${where.join(' AND ')}`, params);
         if (existing) return existing;
         return this.db.sql(
-            `INSERT INTO TagLink SET entity_rid = :e, target_rid = :t, region_id = :region_id, owner = :owner, tagged_by = :tagged_by, created_by = :created_by, service_id = :service_id, task = :task, model = :model, confidence = :conf, project_rid = :project, created = ${this.db.legacy ? "sysdate('YYYY-MM-DD HH:MM:SS')" : "sysdate().format('YYYY-MM-DD HH:MM:SS')"}`,
+            `INSERT INTO TagLink SET entity_rid = :e, target_rid = :t, region_id = :region_id, owner = :owner, tagged_by = :tagged_by, created_by = :created_by, service_id = :service_id, task = :task, model = :model, process_rid = :process_rid, confidence = :conf, project_rid = :project, created = ${this.db.legacy ? "sysdate('YYYY-MM-DD HH:MM:SS')" : "sysdate().format('YYYY-MM-DD HH:MM:SS')"}`,
             {
                 ...fields,
                 tagged_by: taggedBy,
+                process_rid: createdBy === 'machine' ? meta.process_rid ?? null : null,
                 project: meta.project_rid ? toRid(meta.project_rid) : null,
                 e: entityRid,
                 t: targetRid,

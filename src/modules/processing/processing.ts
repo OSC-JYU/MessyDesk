@@ -20,6 +20,7 @@ import type { AccessService } from '../access/access.ts';
 import { BatchState } from '../batches/batch-state.ts';
 import type { FilesService } from '../files/files.ts';
 import type { NodesService } from '../nodes/nodes.ts';
+import { runSettings } from '../nodes/run-settings.ts';
 import type { Publisher } from '../queue/publisher.ts';
 import { resolveBehaviour, type ServiceRegistry } from '../services/registry.ts';
 import type { SolrClient } from '../../platform/solr/solr.ts';
@@ -592,7 +593,8 @@ export class ProcessingService {
         if (!source || source['@type'] !== 'Source') throw Boom.notFound('Source not found');
         await this.access.requireEditableProject(source.project_rid, userRid);
         task.params = { ...(task.params || {}), url: source.url };
-        const attrs: Record<string, unknown> = { label: topic, path: '', service: service.name, project_rid: source.project_rid };
+        const attrs: Record<string, unknown> = { label: topic, path: '', service: service.name, service_id: service.id, task: task.id, project_rid: source.project_rid };
+        attrs.run_settings_json = JSON.stringify(runSettings(task));
         if (payload?.info) attrs.info = payload.info;
         const processNode = await this.store.createVertex('Process', attrs);
         await this.store.connect(source.project_rid, EDGE.HAS_PROCESS, processNode['@rid']);
