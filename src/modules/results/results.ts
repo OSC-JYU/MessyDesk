@@ -241,8 +241,8 @@ export class ResultsService {
         await fsp.rename(file.path, path.join(path.dirname(file.path), 'original.' + file.extension));
         await moveFile(contentPath, file.path);
         const stats = await fsp.stat(file.path);
-        let metadata: any = { size: Math.round(stats.size / 1024 / 1024 * 100) / 100 };
-        if (file.type === 'image') metadata = { ...metadata, ...imageMetadata(file.path) };
+        const metadata = { size: Math.round(stats.size / 1024 / 1024 * 100) / 100 };
+        if (file.type === 'image') Object.assign(metadata, await imageMetadata(file.path, this.d.logger));
         await this.d.store.setAttribute(file['@rid'], 'metadata', metadata);
         await this.d.thumbnails.afterRotate(file, message.userId);
         this.d.sse.send(message.userId, { command: 'update', target: file['@rid'], node: { metadata } });
@@ -342,7 +342,7 @@ export class ResultsService {
             await moveFile(contentPath, fileNode.path);
             const stats = await fsp.stat(fileNode.path);
             fileNode.metadata = { size: Math.round(stats.size / 1024 / 1024 * 100) / 100 };
-            if (fileNode.type === 'image') fileNode.metadata = { ...fileNode.metadata, ...imageMetadata(fileNode.path) };
+            if (fileNode.type === 'image') Object.assign(fileNode.metadata, await imageMetadata(fileNode.path, this.d.logger));
         }
         if (fileNode.metadata) await store.setAttribute(fileNode['@rid'], 'metadata', fileNode.metadata);
         // The notes of the "Add note" task: editing one tags the file it is about (see FilesService).

@@ -1,7 +1,11 @@
-// Pure rules: ids, paths, message enrichment, descriptors, service matching, file types.
+// Rules: ids, paths, message enrichment, descriptors, service matching, file metadata.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import winston from 'winston';
 import { toRid, tryRid, ridToPathPart, uuidv7, isUuid, InvalidRidError } from '../../src/platform/ids.ts';
 import { DataLayout } from '../../src/platform/storage/layout.ts';
 import { enrichMessage } from '../../src/modules/queue/publisher.ts';
@@ -9,7 +13,7 @@ import { normalizeDescriptor, resolveBehaviour, DescriptorError } from '../../sr
 import { servicesForNode, filterMatchesNode } from '../../src/modules/services/matching.ts';
 import { sortFiles } from '../../src/modules/processing/grouping.ts';
 import { isSearchOutputTask, queueName, resolveModel } from '../../src/modules/processing/processing.ts';
-import { detectType, contentTypeFor, pageXmlLines } from '../../src/modules/files/metadata.ts';
+import { detectType, contentTypeFor, imageMetadata, pageXmlLines } from '../../src/modules/files/metadata.ts';
 import { normalizeJsonSchema } from '../../src/modules/prompts/prompts.ts';
 import { validatePatch, withDefaults } from '../../src/modules/users/settings.ts';
 import { cypherString } from '../../src/platform/arcade/client.ts';
@@ -190,6 +194,22 @@ test('resolveModel fills the chosen model from the descriptor', () => {
     assert.deepEqual(llm.model, { id: 'custom' });
 });
 
+
+test('image metadata reads dimensions from disk and logs unreadable images', async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), 'md-image-metadata-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const file = join(dir, 'pixel.gif');
+    const logger = winston.createLogger({ silent: true });
+    const warn = t.mock.method(logger, 'warn');
+    await writeFile(file, Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64'));
+
+    assert.deepEqual(await imageMetadata(file, logger), { width: 1, height: 1, imgtype: 'gif' });
+    assert.equal(warn.mock.callCount(), 0);
+
+    await writeFile(file, 'not an image');
+    assert.deepEqual(await imageMetadata(file, logger), {});
+    assert.equal(warn.mock.callCount(), 1);
+});
 
 test('pageXmlLines reads the text of each TextLine of a PAGE XML in order', () => {
     const xml = `<?xml version='1.0' encoding='UTF-8'?>

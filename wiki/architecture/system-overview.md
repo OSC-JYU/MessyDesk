@@ -103,7 +103,7 @@ routes also check `access === 'admin'`.
 | Queue | SQLite (WAL mode) via `node:sqlite` | retries, leases, batch auto-abort |
 | Frontend framework | Vue 3 + Vuetify 3 | |
 | Frontend build | Vite | Dev proxy to backend on :8200 |
-| Module system | ESM | Node.js >= 22.5 (`node:sqlite`) |
+| Module system | ESM | Containers use Node.js 26 LTS (`node:sqlite` without a flag) |
 | Service framework (Python) | FastAPI | CORS enabled globally; multipart file I/O |
 | Logging | Winston + daily-rotate-file | JSON format, 14-day retention, 20MB rotation |
 | Tests | `node:test` | `test/contract/` (HTTP, any backend), `test/unit/` |

@@ -8,6 +8,7 @@ import path from 'node:path';
 import type { Readable } from 'node:stream';
 import type { ArcadeClient } from '../../platform/arcade/client.ts';
 import { toRid } from '../../platform/ids.ts';
+import type { Logger } from '../../platform/logger.ts';
 import type { SseHub } from '../../platform/sse/hub.ts';
 import { exists, fileSizeMb, moveFile, writeStream } from '../../platform/storage/fsutil.ts';
 import type { DataLayout } from '../../platform/storage/layout.ts';
@@ -45,11 +46,12 @@ export class FilesService {
     private readonly apiUrl: string;
     private readonly maxVersionTextBytes: number;
     private readonly pdfIntake: PdfIntake;
+    private readonly logger: Logger;
 
     constructor(deps: {
         db: ArcadeClient; store: GraphStore; layout: DataLayout; access: AccessService; nodes: NodesService; tags: TagsService;
         thumbnails: ThumbnailService; registry: ServiceRegistry; deskGraph: DeskGraph; sse: SseHub;
-        apiUrl: string; maxVersionTextBytes: number; pdfIntake: PdfIntake;
+        apiUrl: string; maxVersionTextBytes: number; pdfIntake: PdfIntake; logger: Logger;
     }) {
         this.db = deps.db;
         this.store = deps.store;
@@ -64,6 +66,7 @@ export class FilesService {
         this.apiUrl = deps.apiUrl;
         this.maxVersionTextBytes = deps.maxVersionTextBytes;
         this.pdfIntake = deps.pdfIntake;
+        this.logger = deps.logger;
     }
 
     /** The node a user may see, with `project_rid`; a Set also gets its member types and extensions. */
@@ -160,7 +163,7 @@ export class FilesService {
         await writeStream(part, node.path);
         node.metadata = { size: await fileSizeMb(node.path) };
         if (type === 'image') {
-            const image = imageMetadata(node.path);
+            const image = await imageMetadata(node.path, this.logger);
             node.metadata = { ...node.metadata, ...image };
             await this.store.setAttribute(node['@rid'], 'metadata', node.metadata);
             if (!opts.noThumbnails) await this.thumbnails.forUpload(node, userRid, image.rotate);
@@ -223,7 +226,7 @@ export class FilesService {
 
     private async refreshMetadata(file: any): Promise<void> {
         const metadata = { ...(file.metadata || {}), size: await fileSizeMb(file.path) };
-        if (file.type === 'image') Object.assign(metadata, imageMetadata(file.path));
+        if (file.type === 'image') Object.assign(metadata, await imageMetadata(file.path, this.logger));
         await this.store.setAttribute(file['@rid'], 'metadata', metadata);
         if (TEXT_LIKE_TYPES.includes(file.type)) await this.store.setAttribute(file['@rid'], 'info', await textDescription(file.path, file.type));
     }

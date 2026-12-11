@@ -122,7 +122,7 @@ async function main(): Promise<void> {
     const deskGraph = new DeskGraph(db, config.apiUrl);
     const thumbnails = new ThumbnailService(publisher, layout);
     const pdfIntake = new PdfIntake({ db, store, publisher, registry, sse, nodes, layout });
-    const files = new FilesService({ db, store, layout, access, nodes, tags, thumbnails, registry, deskGraph, sse, pdfIntake, apiUrl: config.apiUrl, maxVersionTextBytes: config.maxVersionTextBytes });
+    const files = new FilesService({ db, store, layout, access, nodes, tags, thumbnails, registry, deskGraph, sse, pdfIntake, logger, apiUrl: config.apiUrl, maxVersionTextBytes: config.maxVersionTextBytes });
     const batches = new BatchState(db, store);
     const tokenBudget = new TokenBudget(db);
     const secrets = new SecretVault({ idleMs: config.secretIdleMinutes * 60_000 });

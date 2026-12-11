@@ -3,9 +3,10 @@
 
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { imageSize } from 'image-size';
+import { imageSizeFromFile } from 'image-size/fromFile';
 import { FILE_TYPE, isPdfType } from '../../shared/service-ids.ts';
 import type { ArcadeClient } from '../../platform/arcade/client.ts';
+import type { Logger } from '../../platform/logger.ts';
 
 export const TEXT_LIKE_TYPES = ['text', 'html', 'json', 'csv'];
 
@@ -32,22 +33,18 @@ export interface ImageMetadata {
     rotate?: number;
 }
 
-/** Image dimensions; `rotate` is set when the EXIF orientation needs a rotation. */
-export function imageMetadata(filePath: string): ImageMetadata {
-    const data: ImageMetadata = {};
-    try {
-        const dims = imageSize(filePath);
-        data.width = dims.width;
-        data.height = dims.height;
-        data.imgtype = dims.type;
-        if (dims.orientation && dims.orientation !== 1) {
-            data.orientation = dims.orientation;
-            if (dims.orientation === 3) data.rotate = 180;
-            if (dims.orientation === 6) data.rotate = 90;
-            if (dims.orientation === 8) data.rotate = 270;
-        }
-    } catch {
-        // Not an image we can read: no dimensions.
+/** Best-effort image dimensions; `rotate` is set when EXIF orientation needs a rotation. */
+export async function imageMetadata(filePath: string, logger: Pick<Logger, 'warn'>): Promise<ImageMetadata> {
+    const dims = await imageSizeFromFile(filePath).catch((error: unknown) => {
+        logger.warn('Could not read image metadata', { filePath, error });
+    });
+    if (!dims) return {};
+    const data: ImageMetadata = { width: dims.width, height: dims.height, imgtype: dims.type };
+    if (dims.orientation && dims.orientation !== 1) {
+        data.orientation = dims.orientation;
+        if (dims.orientation === 3) data.rotate = 180;
+        if (dims.orientation === 6) data.rotate = 90;
+        if (dims.orientation === 8) data.rotate = 270;
     }
     return data;
 }
