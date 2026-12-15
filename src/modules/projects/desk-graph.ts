@@ -120,6 +120,7 @@ export class DeskGraph {
                             process_id: ep.process_id,
                             service: meta?.service_id || meta?.service || ep.cruncher,
                             task: meta?.task || ep.task,
+                            description: meta?.description,
                             info: meta?.info || meta?.description,
                             params_summary: meta?.params_summary,
                         },

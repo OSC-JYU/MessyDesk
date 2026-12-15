@@ -7,6 +7,10 @@ Only requirement is that there must be service adapter (MD-consumer) that knows 
 
 If you write service yourself, you can use elg adapter. If you want to add service that already have rest api, then you must write service adapter for it.
 
+## Task descriptions
+
+For each task defined in [`service.json`](../wiki/service-descriptor-format.md#task-definition), provide a short `description` of what the task does and what it produces. By default, MessyDesk saves it on the process node and shows it on the desk both as the run completes and after a page refresh. No special adapter or service flag is needed. When testing a new service, run a task and refresh the desk to verify that its description remains visible.
+
 ## Service behaviour modes
 
 There are three ways service can behave.
