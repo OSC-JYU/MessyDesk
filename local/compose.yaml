@@ -233,8 +233,7 @@ services:
       SERVICE_LOCAL_URL: http://md-lingua:9011
       OUTPUT_DIR: /tmp/output
 
-  # Sentence boundary detection (ONNX, CPU). Works over HTTP (the consumer moves the files), so it
-  # needs no shared volume.
+  # Sentence boundary detection (ONNX, CPU). Cache language models across container recreations.
   md-minisbd:
     image: localhost/messydesk/md-minisbd:local
     build: ../../MD-MiniSBD
@@ -243,6 +242,8 @@ services:
     mem_limit: ${SERVICE_MEM:-2g}
     environment:
       SERVICE_LOCAL_URL: http://md-minisbd:9011
+    volumes:
+      - minisbd-models:/root/.cache/minisbd:Z
 
   # The upstream image, with no MessyDesk wrapper: consumer-libretranslate calls its API
   # (MD-LibreTranslate holds only the descriptor). Models for LIBRETRANSLATE_LANGUAGES are
@@ -422,3 +423,4 @@ volumes:
   solr-data: {}
   libretranslate-models: {}
   indra-models: {}
+  minisbd-models: {}

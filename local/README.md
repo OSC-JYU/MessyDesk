@@ -126,6 +126,35 @@ import pipeline, not a lost file.
 
 To use ArcadeDB Studio or the Solr admin, add a `ports:` entry to `arcadedb` (2480) or `solr` (8983).
 
+## MiniSBD model downloads
+
+MiniSBD loads bundled languages directly from the image. For other languages, it downloads the
+ONNX model from GitHub on the first processing request and keeps it in the `minisbd-models`
+volume. `/config` and `/health` don't load a model, so they can return 200 even if a model download
+fails.
+
+If GitHub DNS fails in the container but works on the host, run the following from this directory
+to seed an unbundled language (Portuguese in this example) into the running service's cache:
+
+```bash
+(
+  set -e
+  model=$(mktemp)
+  trap 'rm -f -- "$model"' EXIT
+  curl -fLS https://github.com/LibreTranslate/MiniSBD/releases/download/v0.0.1/pt.onnx -o "$model"
+  podman-compose exec -T md-minisbd sh -ec '
+    cd /root/.cache/minisbd || { mkdir -p /root/.cache/minisbd; cd /root/.cache/minisbd; }
+    tmp=$(mktemp)
+    trap '\''rm -f -- "$tmp"'\'' EXIT
+    cat > "$tmp"
+    mv "$tmp" pt.onnx
+  ' < "$model"
+)
+```
+
+Other uncached languages still need working container DNS and HTTPS access to GitHub and its
+release asset host, or must be seeded separately.
+
 ## Adding a service
 
 Add the service container with the shared volume and `MD_PATH: /md`, and a `consumer-*` entry with
