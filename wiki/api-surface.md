@@ -15,10 +15,11 @@ Auth: **user** = `mail` header (or dev mode), **admin** = user with `access: adm
 | GET | `/api` | user | `MessyDesk API` (session check) |
 | GET | `/api/sso` | open | `{mail, name}` from proxy headers |
 | GET | `/api/me` | user | `{rid, group, access, id, mode, settings}` |
-| PUT | `/api/me/settings` | user | partial `{theme, cookie, motion, group_pdf, lineage_compare, hide_demos, desk_view}`; 400 on unknown keys/values. `hide_demos` (`on` hides the Learn MessyDesk card) and `desk_view` (`grid`, `list`) are for the front page |
-| GET / POST | `/api/users` | admin | list / create `{id, label}` (400 invalid, 409 exists) |
+| PUT | `/api/me/settings` | user | partial `{theme, cookie, motion, group_pdf, lineage_compare, hide_demos, desk_view, language}`; 400 on unknown keys/values. `language` is `en` or `fi` and is omitted until chosen. `hide_demos` (`on` hides the Learn MessyDesk card) and `desk_view` (`grid`, `list`) are for the front page |
+| GET / POST | `/api/users` | admin | list / create `{id, label}` (400 invalid, 409 exists); creation returns `email_notification.sent` and keeps the account if sending fails |
+| GET / PUT | `/api/admin/approval-email` | admin | read / save the shared `{subject, body}` account-creation email; `{{name}}` substitutes the user's name (or email) |
 | PUT | `/api/users/{rid}/service-groups` | admin | `{service_groups: []}` |
-| POST | `/api/permissions/request` | open | identity from headers; body `{ purpose }` (text, at most 2000 characters, optional); 409 when already requested or a user; mails `ACCESS_REQUEST_MAIL_TO` when SMTP is configured |
+| POST | `/api/permissions/request` | open | identity from headers; body `{ purpose, language }` (`purpose` optional text of at most 2000 characters; `language` required, `en` or `fi`); 409 when already requested or a user; mails `ACCESS_REQUEST_MAIL_TO` when SMTP is configured. The language is copied to the user account when created for the same identity. |
 | GET | `/api/permissions/request` | admin | |
 | DELETE | `/api/permissions/request/{rid}` | admin | |
 

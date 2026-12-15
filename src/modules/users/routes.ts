@@ -2,7 +2,8 @@ import Boom from '@hapi/boom';
 import type { ServerRoute } from '@hapi/hapi';
 import { currentUser, requireAdmin } from '../../platform/http/auth.ts';
 import type { Deps } from '../../app/deps.ts';
-import { validatePatch, withDefaults } from './settings.ts';
+import { UI_LANGUAGES, validatePatch, withDefaults } from './settings.ts';
+import { readApprovalTemplate, validateApprovalTemplate, writeApprovalTemplate } from '../../platform/mail/approval-template.ts';
 
 export const MAX_PURPOSE_CHARS = 2000;
 
@@ -16,7 +17,7 @@ function purposeOf(payload: unknown): string {
     return purpose;
 }
 
-export function userRoutes({ users, tokenBudget, mailer }: Deps): ServerRoute[] {
+export function userRoutes({ users, tokenBudget, mailer, layout, logger }: Deps): ServerRoute[] {
     return [
         {
             method: 'GET',
@@ -72,7 +73,38 @@ export function userRoutes({ users, tokenBudget, mailer }: Deps): ServerRoute[] 
             path: '/api/users',
             handler: async (request) => {
                 requireAdmin(request);
-                return users.create((request.payload || {}) as Record<string, unknown>);
+                const user = await users.create((request.payload || {}) as Record<string, unknown>);
+                try {
+                    const template = await readApprovalTemplate(layout.dataDir);
+                    await mailer.notifyAccountCreated(user.id, user.label || '', template);
+                    return { ...user, email_notification: { sent: true } };
+                } catch (error) {
+                    logger.warn(`Could not send account creation email: ${(error as Error).message}`);
+                    return { ...user, email_notification: { sent: false } };
+                }
+            },
+        },
+        {
+            method: 'GET',
+            path: '/api/admin/approval-email',
+            handler: async (request) => {
+                requireAdmin(request);
+                return readApprovalTemplate(layout.dataDir);
+            },
+        },
+        {
+            method: 'PUT',
+            path: '/api/admin/approval-email',
+            handler: async (request) => {
+                requireAdmin(request);
+                let template;
+                try {
+                    template = validateApprovalTemplate(request.payload);
+                } catch (error) {
+                    throw Boom.badRequest((error as Error).message);
+                }
+                await writeApprovalTemplate(layout.dataDir, template);
+                return template;
             },
         },
         {
@@ -107,8 +139,12 @@ export function userRoutes({ users, tokenBudget, mailer }: Deps): ServerRoute[] 
                 const mail = request.headers.mail;
                 if (!mail) throw Boom.badRequest('Missing user identification');
                 const purpose = purposeOf(request.payload);
+                const language = (request.payload as { language?: unknown } | null)?.language;
+                if (typeof language !== 'string' || !UI_LANGUAGES.includes(language)) {
+                    throw Boom.badRequest(`language must be one of: ${UI_LANGUAGES.join(', ')}`);
+                }
                 const name = String(request.headers.displayname || mail);
-                await users.addRequest(String(mail), name, purpose);
+                await users.addRequest(String(mail), name, purpose, language);
                 void mailer.notifyAccessRequest({ mail: String(mail), name, purpose });
                 return { status: 'ok' };
             },

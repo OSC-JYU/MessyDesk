@@ -159,6 +159,10 @@ test('user settings', () => {
     assert.deepEqual(validatePatch({ lineage_compare: 'off' }), { lineage_compare: 'off' });
     assert.deepEqual(validatePatch({ hide_demos: 'on', desk_view: 'list' }), { hide_demos: 'on', desk_view: 'list' });
     assert.throws(() => validatePatch({ desk_view: 'cards' }));
+    assert.deepEqual(validatePatch({ language: 'en' }), { language: 'en' });
+    assert.throws(() => validatePatch({ language: 'sv' }));
+    assert.equal(withDefaults({ language: 'fi' }).language, 'fi');
+    assert.equal(withDefaults({}).language, undefined);
     assert.throws(() => validatePatch({ font: 'x' }));
     assert.throws(() => validatePatch([]));
 });

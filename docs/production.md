@@ -38,7 +38,12 @@ curl -X POST http://localhost:8200/api/users \
 
 After that, log in through the proxy and add other users in the Admin page. People who log in via
 SSO but have no account can ask for access (`POST /api/permissions/request`). Their requests show
-up in the Admin page.
+up in the Admin page. Applicants choose an interface language; it is applied to their account
+when an administrator creates it for the same email address. Existing users can choose a language
+in Settings; until then their display remains unchanged.
+Account creation sends the user an email using the shared template in Admin → Email and the
+configured SMTP settings. This also applies to manually added users. If email delivery fails,
+the account is still created and the administrator is warned to contact the user manually.
 
 ## Security
 

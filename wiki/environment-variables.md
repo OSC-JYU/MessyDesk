@@ -47,6 +47,13 @@ Optional. When someone without an account asks for access, a mail with their pur
 `ACCESS_REQUEST_MAIL_TO`. It is sent only when both `ACCESS_REQUEST_MAIL_TO` and `SMTP_HOST` are set; a
 failed send is logged as a warning and never fails the request.
 
+The same SMTP settings also send account-creation emails to approved applicants and users added
+manually. Administrators can edit the shared subject and plain-text message in Admin → Email;
+`{{name}}` inserts the user's name, or their email when no name is provided. The template is
+stored in `DATA_DIR/approval-email.json` and defaults to a short welcome message until edited.
+Sending requires `SMTP_HOST`, but does not require `ACCESS_REQUEST_MAIL_TO`. If sending fails,
+the account remains created, the administrator sees a warning, and the error is logged.
+
 | Variable | Default | Notes |
 |----------|---------|-------|
 | `ACCESS_REQUEST_MAIL_TO` | — | Recipient address |

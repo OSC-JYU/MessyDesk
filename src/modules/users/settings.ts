@@ -18,10 +18,11 @@ export const LINEAGE_COMPARE = ['on', 'off'];
 export const HIDE_DEMOS = ['on', 'off'];
 // How the front page shows the desks.
 export const DESK_VIEWS = ['grid', 'list'];
+export const UI_LANGUAGES = ['en', 'fi'];
 
 export const DEFAULT_SETTINGS = Object.freeze({ theme: 'light', cookie: 'classic', motion: 'on', group_pdf: 'on', lineage_compare: 'on', hide_demos: 'off', desk_view: 'grid' });
 
-const ALLOWED: Record<string, string[]> = { theme: THEMES, cookie: COOKIE_COLOURS, motion: MOTION, group_pdf: GROUP_PDF, lineage_compare: LINEAGE_COMPARE, hide_demos: HIDE_DEMOS, desk_view: DESK_VIEWS };
+const ALLOWED: Record<string, string[]> = { theme: THEMES, cookie: COOKIE_COLOURS, motion: MOTION, group_pdf: GROUP_PDF, lineage_compare: LINEAGE_COMPARE, hide_demos: HIDE_DEMOS, desk_view: DESK_VIEWS, language: UI_LANGUAGES };
 
 // Stored settings with defaults filled in; unknown or stale values are dropped.
 export function withDefaults(stored: unknown): Record<string, string> {

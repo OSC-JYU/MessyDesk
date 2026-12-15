@@ -5,6 +5,7 @@ import type { ArcadeClient } from '../../platform/arcade/client.ts';
 import type { UserRecord } from '../../platform/http/auth.ts';
 import { toRid, tryRid } from '../../platform/ids.ts';
 import type { GraphStore } from '../../shared/graph-store.ts';
+import { UI_LANGUAGES } from './settings.ts';
 
 export const DEFAULT_USER = 'local.user@localhost';
 const EMAIL = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
@@ -43,6 +44,10 @@ export class UsersService {
         const existing = await this.db.first('SELECT count(*) AS users FROM User WHERE id = :id', { id });
         if (Number(existing?.users) > 0) throw Boom.conflict('User with that email already exists!');
         const content: Record<string, unknown> = { ...data };
+        const pending = await this.db.first<{ language?: string }>('SELECT language FROM Request WHERE id = :id', { id });
+        if (pending?.language && UI_LANGUAGES.includes(pending.language)) {
+            content.settings = { ...(data.settings || {}), language: pending.language };
+        }
         if (!content.group) content.group = 'user';
         if (!content.access) content.access = 'user';
         if (!content.service_groups) content.service_groups = ['OSC'];
@@ -82,10 +87,10 @@ export class UsersService {
         return this.db.sql('DELETE FROM Request WHERE @rid = :rid', { rid: toRid(rid) });
     }
 
-    async addRequest(mail: string, name: string, purpose = ''): Promise<void> {
+    async addRequest(mail: string, name: string, purpose: string, language: string): Promise<void> {
         const pending = await this.db.first('SELECT count(*) AS n FROM Request WHERE id = :id', { id: mail });
         const user = await this.find(mail);
         if (Number(pending?.n) > 0 || user) throw Boom.conflict('User has already requested or has access');
-        await this.store.createVertex('Request', { id: mail, label: name, purpose, date: '[TIMESTAMP]' });
+        await this.store.createVertex('Request', { id: mail, label: name, purpose, language, date: '[TIMESTAMP]' });
     }
 }

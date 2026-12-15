@@ -3,6 +3,7 @@
 import nodemailer from 'nodemailer';
 import type { Transporter } from 'nodemailer';
 import type { MailConfig } from '../../config.ts';
+import type { ApprovalTemplate } from './approval-template.ts';
 
 export interface MailLogger {
     warn: (message: string) => unknown;
@@ -67,5 +68,18 @@ export class Mailer {
         } catch (error) {
             this.logger.warn(`Could not send the access request mail: ${(error as Error).message}`);
         }
+    }
+
+    async notifyAccountCreated(mail: string, name: string, template: ApprovalTemplate): Promise<void> {
+        if (!this.config.host) throw new Error('SMTP_HOST is not configured');
+        const displayName = oneLine(name) || mail;
+        const render = (text: string) => text.replaceAll('{{name}}', () => displayName);
+        const info = await this.transport().sendMail({
+            from: this.config.from,
+            to: mail,
+            subject: render(template.subject),
+            text: render(template.body),
+        });
+        if (info.rejected?.length) throw new Error('Recipient was rejected by the mail server');
     }
 }

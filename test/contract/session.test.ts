@@ -35,7 +35,7 @@ test('GET /api/me returns identity and settings with defaults', async () => {
     assert.equal(res.body.access, 'admin');
     assert.equal(res.body.group, 'user');
     assert.equal(typeof res.body.mode, 'string');
-    assert.deepEqual(Object.keys(res.body.settings).sort(), ['cookie', 'desk_view', 'group_pdf', 'hide_demos', 'lineage_compare', 'motion', 'theme']);
+    assert.deepEqual(Object.keys(res.body.settings).filter((key) => key !== 'language').sort(), ['cookie', 'desk_view', 'group_pdf', 'hide_demos', 'lineage_compare', 'motion', 'theme']);
 });
 
 test('PUT /api/me/settings merges and validates', async () => {
@@ -82,7 +82,7 @@ test('PUT /api/users/{rid}/service-groups replaces groups (admin only)', async (
 
 test('permission requests: create without auth, list and delete', async () => {
     const mail = `${uniq('req').replace(' ', '.')}@example.com`;
-    const created = await call('POST', '/api/permissions/request', { user: null, headers: { mail, displayname: 'Req' }, body: {} });
+    const created = await call('POST', '/api/permissions/request', { user: null, headers: { mail, displayname: 'Req' }, body: { language: 'en' } });
     assert.equal(created.status, 200);
     assert.deepEqual(created.body, { status: 'ok' });
 
@@ -100,16 +100,19 @@ test('permission requests: create without auth, list and delete', async () => {
 
 test('permission request stores the purpose and refuses a bad one', { skip: onlyNew }, async () => {
     const mail = `${uniq('purpose').replace(' ', '.')}@example.com`;
-    const created = await call('POST', '/api/permissions/request', { user: null, headers: { mail }, body: { purpose: ' OCR of letters ' } });
+    const created = await call('POST', '/api/permissions/request', { user: null, headers: { mail }, body: { purpose: ' OCR of letters ', language: 'fi' } });
     assert.equal(created.status, 200);
     const row = (await get('/api/permissions/request')).body.find((r: any) => r.id === mail);
     assert.equal(row.purpose, 'OCR of letters');
+    assert.equal(row.language, 'fi');
     await del(`/api/permissions/request/${row['@rid'].replace('#', '')}`);
 
-    const notText = await call('POST', '/api/permissions/request', { user: null, headers: { mail }, body: { purpose: 5 } });
+    const notText = await call('POST', '/api/permissions/request', { user: null, headers: { mail }, body: { purpose: 5, language: 'fi' } });
     assert.equal(notText.status, 400);
-    const tooLong = await call('POST', '/api/permissions/request', { user: null, headers: { mail }, body: { purpose: 'x'.repeat(2001) } });
+    const tooLong = await call('POST', '/api/permissions/request', { user: null, headers: { mail }, body: { purpose: 'x'.repeat(2001), language: 'fi' } });
     assert.equal(tooLong.status, 400);
+    assert.equal((await call('POST', '/api/permissions/request', { user: null, headers: { mail }, body: {} })).status, 400);
+    assert.equal((await call('POST', '/api/permissions/request', { user: null, headers: { mail }, body: { language: 'sv' } })).status, 400);
 });
 
 test('permission request without identity is 400', async () => {
@@ -118,7 +121,7 @@ test('permission request without identity is 400', async () => {
 });
 
 test('duplicate permission request is 409 (was 500 because of a missing import)', { skip: onlyNew }, async () => {
-    const res = await call('POST', '/api/permissions/request', { user: null, headers: { mail: ADMIN }, body: {} });
+    const res = await call('POST', '/api/permissions/request', { user: null, headers: { mail: ADMIN }, body: { language: 'en' } });
     assert.equal(res.status, 409);
 });
 
