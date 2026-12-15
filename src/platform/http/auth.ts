@@ -20,6 +20,7 @@ export interface UserRecord {
     group?: string;
     access?: string;
     active?: boolean;
+    deactivation_notified?: boolean;
     service_groups?: string[];
     settings?: Record<string, unknown>;
 }
@@ -86,6 +87,7 @@ export async function registerAuth(server: Server, opts: AuthOptions): Promise<v
             throw Boom.unauthorized('Authentication failed');
         }
         if (!user) throw Boom.unauthorized('User not found');
+        if (user.active === false) throw Boom.unauthorized('Account is deactivated');
         return user;
     }
 
@@ -100,6 +102,7 @@ export async function registerAuth(server: Server, opts: AuthOptions): Promise<v
                 throw Boom.serverUnavailable('DB is not available');
             }
             if (!user) throw Boom.unauthorized('User not found');
+            if (user.active === false) throw Boom.unauthorized('Account is deactivated');
             (request as any).plugins.devUser = user;
             return h.continue;
         });
@@ -123,13 +126,13 @@ export async function registerAuth(server: Server, opts: AuthOptions): Promise<v
                 if (!tokenMatches(header.slice(7).trim(), opts.serviceToken)) throw Boom.unauthorized('Invalid service token');
                 // A consumer may name the user it acts for (file downloads use `mail: msg.userId`).
                 let user: UserRecord | null = null;
-                if (mail) user = await opts.lookup(String(mail)).catch(() => null);
+                if (mail) user = await lookupOrFail(String(mail));
                 return h.authenticated({ credentials: { user, service: true } as any });
             }
             if (opts.development) return h.authenticated({ credentials: { user: (request as any).plugins.devUser, service: true } as any });
             if (opts.legacyMail && mail) {
                 const user = await opts.lookup(String(mail)).catch(() => null);
-                if (user?.access === 'admin') {
+                if (user?.access === 'admin' && user.active !== false) {
                     warnLegacy(String(mail), request.path);
                     return h.authenticated({ credentials: { user, service: true } as any });
                 }

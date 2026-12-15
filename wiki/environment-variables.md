@@ -54,6 +54,10 @@ stored in `DATA_DIR/approval-email.json` and defaults to a short welcome message
 Sending requires `SMTP_HOST`, but does not require `ACCESS_REQUEST_MAIL_TO`. If sending fails,
 the account remains created, the administrator sees a warning, and the error is logged.
 
+Deactivation emails also require `SMTP_HOST`, not `ACCESS_REQUEST_MAIL_TO`. If sending fails,
+the account stays inactive, but permanent deletion is blocked until an administrator retries
+and SMTP accepts the notice.
+
 | Variable | Default | Notes |
 |----------|---------|-------|
 | `ACCESS_REQUEST_MAIL_TO` | — | Recipient address |

@@ -9,12 +9,13 @@ import { UI_LANGUAGES } from './settings.ts';
 
 export const DEFAULT_USER = 'local.user@localhost';
 const EMAIL = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
-const USER_FIELDS = '@rid AS rid, group, access, service_groups, label, id, active, settings';
+const USER_FIELDS = '@rid AS rid, group, access, service_groups, label, id, active, settings, deactivation_notified';
 
 export class UsersService {
     private readonly db: ArcadeClient;
     private readonly store: GraphStore;
     private readonly onCreated: (userRid: string) => Promise<void>;
+    private readonly deactivating = new Set<string>();
 
     constructor(db: ArcadeClient, store: GraphStore, onCreated: (userRid: string) => Promise<void>) {
         this.db = db;
@@ -44,6 +45,7 @@ export class UsersService {
         const existing = await this.db.first('SELECT count(*) AS users FROM User WHERE id = :id', { id });
         if (Number(existing?.users) > 0) throw Boom.conflict('User with that email already exists!');
         const content: Record<string, unknown> = { ...data };
+        delete content.deactivation_notified;
         const pending = await this.db.first<{ language?: string }>('SELECT language FROM Request WHERE id = :id', { id });
         if (pending?.language && UI_LANGUAGES.includes(pending.language)) {
             content.settings = { ...(data.settings || {}), language: pending.language };
@@ -59,6 +61,46 @@ export class UsersService {
     async ensureDefaultAdmin(): Promise<void> {
         if (await this.find(DEFAULT_USER)) return;
         await this.create({ id: DEFAULT_USER, label: 'Just human', access: 'admin', active: true });
+    }
+
+    private async manageableAccount(userRid: string, actorRid: string): Promise<UserRecord> {
+        const rid = toRid(userRid);
+        const user = await this.find(rid);
+        if (!user) throw Boom.notFound('User not found');
+        if (rid === actorRid || user.id === DEFAULT_USER) throw Boom.conflict('This account cannot be deactivated or deleted');
+        return user;
+    }
+
+    async deactivate(
+        userRid: string,
+        actorRid: string,
+        disconnect: (rid: string) => void,
+        notify: (user: UserRecord) => Promise<void>,
+    ): Promise<void> {
+        const rid = toRid(userRid);
+        if (this.deactivating.has(rid)) throw Boom.conflict('Account deactivation is already in progress');
+        this.deactivating.add(rid);
+        try {
+            const user = await this.manageableAccount(rid, actorRid);
+            if (user.active === false && user.deactivation_notified === true) return;
+            await this.db.sql(`UPDATE ${rid} SET active = false, deactivation_notified = false`);
+            disconnect(rid);
+            await notify(user);
+            await this.store.setAttribute(rid, 'deactivation_notified', true);
+        } finally {
+            this.deactivating.delete(rid);
+        }
+    }
+
+    async requireDeactivated(userRid: string, actorRid: string): Promise<string> {
+        const user = await this.manageableAccount(userRid, actorRid);
+        if (user.active !== false) throw Boom.conflict('Deactivate the account before deleting it');
+        if (user.deactivation_notified !== true) throw Boom.conflict('Send the deactivation email before deleting the account');
+        return user.rid;
+    }
+
+    async deleteRecord(userRid: string): Promise<void> {
+        await this.db.sql(`DELETE FROM ${toRid(userRid)} WHERE @type = 'User' AND active = false AND deactivation_notified = true`);
     }
 
     async setServiceGroups(userRid: string, groups: unknown): Promise<any> {

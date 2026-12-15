@@ -70,7 +70,7 @@ export class Mailer {
         }
     }
 
-    async notifyAccountCreated(mail: string, name: string, template: ApprovalTemplate): Promise<void> {
+    private async sendAccountMail(mail: string, name: string, template: ApprovalTemplate): Promise<void> {
         if (!this.config.host) throw new Error('SMTP_HOST is not configured');
         const displayName = oneLine(name) || mail;
         const render = (text: string) => text.replaceAll('{{name}}', () => displayName);
@@ -81,5 +81,16 @@ export class Mailer {
             text: render(template.body),
         });
         if (info.rejected?.length) throw new Error('Recipient was rejected by the mail server');
+    }
+
+    notifyAccountCreated(mail: string, name: string, template: ApprovalTemplate): Promise<void> {
+        return this.sendAccountMail(mail, name, template);
+    }
+
+    notifyAccountDeactivated(mail: string, name: string): Promise<void> {
+        return this.sendAccountMail(mail, name, {
+            subject: 'Your MessyDesk account has been deactivated',
+            body: 'Hello {{name}},\n\nAn administrator has deactivated your MessyDesk account. You can no longer sign in, and your account and its data may be permanently deleted.\n\nContact your MessyDesk administrator if you have questions.',
+        });
     }
 }

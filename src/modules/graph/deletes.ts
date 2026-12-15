@@ -12,6 +12,7 @@ import { toRid } from '../../platform/ids.ts';
 import type { GraphStore } from '../../shared/graph-store.ts';
 import type { AccessService } from '../access/access.ts';
 import type { JobQueue } from '../queue/queue.ts';
+import type { UsersService } from '../users/users.ts';
 import type { GraphService } from './graph.ts';
 
 export class BackgroundDeletes {
@@ -19,17 +20,30 @@ export class BackgroundDeletes {
     private readonly graph: GraphService;
     private readonly store: GraphStore;
     private readonly access: AccessService;
+    private readonly users: UsersService;
     private readonly queue: JobQueue;
     private readonly sse: SseHub;
     private readonly log: (message: string) => void;
 
-    constructor(graph: GraphService, store: GraphStore, access: AccessService, queue: JobQueue, sse: SseHub, log: (message: string) => void) {
+    constructor(graph: GraphService, store: GraphStore, access: AccessService, users: UsersService, queue: JobQueue, sse: SseHub, log: (message: string) => void) {
         this.graph = graph;
         this.store = store;
         this.access = access;
+        this.users = users;
         this.queue = queue;
         this.sse = sse;
         this.log = log;
+    }
+
+    async startAccount(rid: string, actorRid: string): Promise<void> {
+        const user = await this.users.requireDeactivated(rid, actorRid);
+        if (this.running.has(user)) return;
+        this.queue.addPendingDelete(user, actorRid, 'account');
+        this.run(user, actorRid, 'account');
+    }
+
+    pendingAccounts(): Set<string> {
+        return new Set(this.queue.pendingDeletes().filter((pending) => pending.kind === 'account').map((pending) => pending.rid));
     }
 
     /** Checks access, hides the node and starts deleting it. Throws 404 for nodes the user cannot see. */
@@ -50,7 +64,7 @@ export class BackgroundDeletes {
     resumePending(): void {
         for (const pending of this.queue.pendingDeletes()) {
             this.log(`Resuming the delete of ${pending.rid}`);
-            this.run(pending.rid, pending.user_rid);
+            this.run(pending.rid, pending.user_rid, pending.kind);
         }
     }
 
@@ -59,18 +73,30 @@ export class BackgroundDeletes {
         while (this.running.size) await Promise.all([...this.running.values()]);
     }
 
-    private run(target: string, userRid: string): void {
+    private async deleteAccount(target: string): Promise<number> {
+        if (!await this.users.find(target)) return 0;
+        let deleted = 0;
+        await this.access.removeAccountMemberships(target, async (project) => {
+            await this.running.get(project);
+            this.queue.cancelProjectJobs(project);
+            deleted += (await this.graph.deleteNode(project, target, { checked: true, accountDesk: true })).deleted;
+        });
+        await this.users.deleteRecord(target);
+        return deleted;
+    }
+
+    private run(target: string, userRid: string, kind: 'node' | 'account' = 'node'): void {
         const work = (async () => {
             try {
-                const result = await this.graph.deleteNode(target, userRid, true);
+                const deleted = kind === 'account' ? await this.deleteAccount(target) : (await this.graph.deleteNode(target, userRid, { checked: true })).deleted;
                 this.queue.removePendingDelete(target);
-                this.sse.send(userRid, { command: 'delete_finished', target, deleted: result.deleted });
+                this.sse.send(userRid, { command: 'delete_finished', target, deleted, ...(kind === 'account' && { kind }) });
             } catch (error) {
                 const message = (error as Error)?.message || String(error);
                 this.log(`Deleting ${target} failed: ${message}`);
                 this.queue.removePendingDelete(target);
-                await this.store.removeAttribute(target, '_deleting').catch(() => null);
-                this.sse.send(userRid, { command: 'delete_failed', target, error: message });
+                if (kind === 'node') await this.store.removeAttribute(target, '_deleting').catch(() => null);
+                this.sse.send(userRid, { command: 'delete_failed', target, error: message, ...(kind === 'account' && { kind }) });
             }
         })().finally(() => this.running.delete(target));
         this.running.set(target, work);

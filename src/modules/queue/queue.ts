@@ -100,7 +100,8 @@ export class JobQueue {
             CREATE TABLE IF NOT EXISTS pending_deletes (
                 rid TEXT PRIMARY KEY,
                 user_rid TEXT NOT NULL,
-                created_at TEXT NOT NULL
+                created_at TEXT NOT NULL,
+                kind TEXT NOT NULL DEFAULT 'node'
             );
             CREATE TABLE IF NOT EXISTS batch_state (
                 process_rid TEXT PRIMARY KEY,
@@ -108,6 +109,9 @@ export class JobQueue {
                 updated_at TEXT NOT NULL
             );
         `);
+        if (!db.prepare('PRAGMA table_info(pending_deletes)').all().some((column) => column.name === 'kind')) {
+            db.exec("ALTER TABLE pending_deletes ADD COLUMN kind TEXT NOT NULL DEFAULT 'node'");
+        }
         this.db = db;
         return db;
     }
@@ -139,16 +143,23 @@ export class JobQueue {
 
     // ---- background deletes (graph/deletes.ts) -------------------------------------------
 
-    addPendingDelete(rid: string, userRid: string): void {
-        this.open().prepare('INSERT OR REPLACE INTO pending_deletes (rid, user_rid, created_at) VALUES (?, ?, ?)').run(rid, userRid, new Date().toISOString());
+    addPendingDelete(rid: string, userRid: string, kind: 'node' | 'account' = 'node'): void {
+        this.open().prepare('INSERT OR REPLACE INTO pending_deletes (rid, user_rid, created_at, kind) VALUES (?, ?, ?, ?)').run(rid, userRid, new Date().toISOString(), kind);
     }
 
     removePendingDelete(rid: string): void {
         this.open().prepare('DELETE FROM pending_deletes WHERE rid = ?').run(rid);
     }
 
-    pendingDeletes(): Array<{ rid: string; user_rid: string }> {
-        return this.open().prepare('SELECT rid, user_rid FROM pending_deletes ORDER BY created_at').all() as any[];
+    pendingDeletes(): Array<{ rid: string; user_rid: string; kind: 'node' | 'account' }> {
+        return this.open().prepare('SELECT rid, user_rid, kind FROM pending_deletes ORDER BY created_at').all() as Array<{ rid: string; user_rid: string; kind: 'node' | 'account' }>;
+    }
+
+    cancelProjectJobs(projectRid: string): void {
+        const now = new Date().toISOString();
+        this.open().prepare(`UPDATE queue_jobs SET status = 'cancelled', lease_until = NULL, claimed_by = NULL,
+            claimed_at = NULL, completed_at = ?, updated_at = ?
+            WHERE status IN ('queued', 'running') AND json_extract(payload_json, '$.project_rid') = ?`).run(now, now, projectRid);
     }
 
     isCancelled(...rids: Array<string | null | undefined>): boolean {

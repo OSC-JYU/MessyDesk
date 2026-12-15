@@ -73,6 +73,10 @@ test('account email is sent through SMTP', async (t) => {
     assert.match(message, /To: user@example.org/);
     assert.match(message, /Subject: Welcome Ada/);
     assert.match(message, /Hello Ada!/);
+    message = '';
+    await mailer.notifyAccountDeactivated('user@example.org', 'Ada');
+    assert.match(message, /To: user@example.org/);
+    assert.match(message, /Subject: Your MessyDesk account has been deactivated/);
 });
 
 test('admin can persist the shared template and account creation reports delivery without undoing it', async (t) => {

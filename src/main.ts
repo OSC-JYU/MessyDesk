@@ -134,7 +134,7 @@ async function main(): Promise<void> {
     tags.backfillLinkProjects((m) => logger.info(m)).catch((error) => logger.error(`TagLink desk backfill failed: ${(error as Error).message}`));
     const ner = new NerService(db, solr);
     const graph = new GraphService(db, store, access, tags, solr, layout);
-    const deletes = new BackgroundDeletes(graph, store, access, queue, sse, (m) => logger.warn(m));
+    const deletes = new BackgroundDeletes(graph, store, access, users, queue, sse, (m) => logger.warn(m));
     deletes.resumePending();
     const filters = new FiltersService(db, store, layout, access, nodes, solr);
     filters.setFilters(await loadFilters(config.filtersDir, (m) => logger.warn(m)));

@@ -114,9 +114,13 @@ export class GraphService {
      * set process. Sources upstream are kept. Search docs, TagLinks and directories go too.
      */
     /** `checked`: the caller already checked access (background deletes hide the node first). */
-    async deleteNode(rid: string, userRid: string, checked = false): Promise<{ path: string | null; deleted: number }> {
+    async deleteNode(rid: string, userRid: string, { checked = false, accountDesk = false } = {}): Promise<{ path: string | null; deleted: number }> {
         const root = toRid(rid);
         if (!checked && !(await this.access.canEdit(root, userRid))) throw Boom.notFound('Node not found');
+        if (accountDesk) {
+            if (!await this.db.firstByRid('@rid', root, "@type = 'Project'")) return { path: null, deleted: 0 };
+            await this.store.setAttribute(root, '_deleting', true);
+        }
         const queue: string[] = [root];
         const visited = new Set<string>();
         const toDelete = new Set<string>();
@@ -136,7 +140,8 @@ export class GraphService {
             const level = [...new Set(queue.splice(0))].filter((r) => !visited.has(r));
             if (!level.length) continue;
             level.forEach((r) => visited.add(r));
-            const nodes = await this.db.rowsByRids<any>('@rid, @type, path, uuid, service, ref, type AS file_type, service_id, task', level);
+            const nodes = (await this.db.rowsByRids<any>('@rid, @type, path, uuid, service, ref, type AS file_type, service_id, task, project_rid', level))
+                .filter((node) => !accountDesk || (node['@type'] === 'Project' ? node['@rid'] === root : !node.project_rid || node.project_rid === root));
             const found = nodes.map((n) => n['@rid']).filter(Boolean);
             const sets: string[] = [];
             const setProcesses: string[] = [];
@@ -157,7 +162,7 @@ export class GraphService {
                     paths.add(this.layout.projectDir(node['@rid']));
                 }
                 const isReference = node['@type'] === 'File' && Boolean(node.ref);
-                if (node.path && node['@type'] !== 'Filter' && !isReference) {
+                if (!accountDesk && node.path && node['@type'] !== 'Filter' && !isReference) {
                     if (node['@type'] === 'File' && !this.ownsDirectory(node)) {
                         // e.g. roi.json, stored next to its image: remove only the file, never the
                         // image's directory (the old backend removed the whole directory).
@@ -203,19 +208,27 @@ export class GraphService {
         await this.tags.removeLinksOf([...toDelete]);
         await this.tags.removeDeskTags([...deletedProjects]);
         await this.solr.dropFilesIndex([...files]);
+        const sorted = [...paths].sort((a, b) => b.length - a.length);
+        // Account erasure uses the desk's canonical directory, not paths stored on editable nodes.
+        // Keep the desk record until cleanup succeeds so the account delete can be retried.
+        if (accountDesk) for (const p of sorted) await removeNodePath(p, this.layout.dataDir);
         // In chunks: one statement per node made a 20 000-node delete take minutes.
-        const targets = [...toDelete];
+        const targets = [...toDelete].filter((target) => !accountDesk || target !== root);
         for (let i = 0; i < targets.length; i += 500) {
             const chunk = targets.slice(i, i + 500);
             try {
                 await this.db.sql(`DELETE FROM [${chunk.join(', ')}]`);
-            } catch {
+            } catch (error) {
+                if (accountDesk) throw error;
                 // A node that went away meanwhile fails the whole chunk: delete one by one.
                 for (const target of chunk) await this.db.sql(`DELETE FROM ${target}`).catch(() => null);
             }
         }
+        if (accountDesk) {
+            if (toDelete.has(root)) await this.db.sql(`DELETE FROM ${root}`);
+            return { path: sorted[0] || null, deleted: toDelete.size };
+        }
         for (const p of singleFiles) await fsp.rm(p, { force: true }).catch(() => {});
-        const sorted = [...paths].sort((a, b) => b.length - a.length);
         for (const p of sorted) await removeNodePath(p, this.layout.dataDir).catch(() => {});
         return { path: sorted[0] || null, deleted: toDelete.size };
     }

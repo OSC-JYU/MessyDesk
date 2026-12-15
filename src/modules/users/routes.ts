@@ -17,7 +17,7 @@ function purposeOf(payload: unknown): string {
     return purpose;
 }
 
-export function userRoutes({ users, tokenBudget, mailer, layout, logger }: Deps): ServerRoute[] {
+export function userRoutes({ users, tokenBudget, mailer, layout, logger, deletes, sse }: Deps): ServerRoute[] {
     return [
         {
             method: 'GET',
@@ -65,7 +65,34 @@ export function userRoutes({ users, tokenBudget, mailer, layout, logger }: Deps)
             path: '/api/users',
             handler: async (request) => {
                 requireAdmin(request);
-                return users.list();
+                const list = await users.list();
+                const pending = deletes.pendingAccounts();
+                return list.map((user) => ({ ...user, deletion_pending: pending.has(user['@rid']) }));
+            },
+        },
+        {
+            method: 'PUT',
+            path: '/api/users/{rid}/deactivate',
+            handler: async (request) => {
+                const admin = requireAdmin(request);
+                await users.deactivate(request.params.rid, admin.rid, (rid) => sse.closeUser(rid), async (user) => {
+                    try {
+                        await mailer.notifyAccountDeactivated(user.id, user.label || '');
+                    } catch (error) {
+                        logger.warn(`Could not send account deactivation email: ${(error as Error).message}`);
+                        throw Boom.serverUnavailable('The account is inactive, but the deactivation email could not be sent. Retry before deleting.');
+                    }
+                });
+                return { active: false, deactivation_notified: true };
+            },
+        },
+        {
+            method: 'DELETE',
+            path: '/api/users/{rid}',
+            handler: async (request, h) => {
+                const admin = requireAdmin(request);
+                await deletes.startAccount(request.params.rid, admin.rid);
+                return h.response({ status: 'accepted' }).code(202);
             },
         },
         {

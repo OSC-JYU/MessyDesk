@@ -61,6 +61,11 @@ export class SseHub {
         return [...this.connections.keys()];
     }
 
+    closeUser(userRid: string): void {
+        for (const connection of this.connections.get(userRid) ?? []) this.close(connection);
+        this.watched.delete(userRid);
+    }
+
     closeAll(): void {
         for (const set of this.connections.values()) for (const c of set) c.stream.end();
         this.connections.clear();

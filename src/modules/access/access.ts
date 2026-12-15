@@ -107,6 +107,26 @@ export class AccessService {
         return (await this.projectRole(projectRid, userRid)) === 'owner';
     }
 
+    async removeAccountMemberships(userRid: string, deleteDesk: (projectRid: string) => Promise<void>): Promise<void> {
+        const user = toRid(userRid);
+        const memberships = await this.db.edgesOf<MembershipEdge>('in', 'HAS_MEMBER', [user], ['role']);
+        for (const project of new Set(memberships.map((edge) => edge.target))) {
+            await this.withMembershipLock(project, async () => {
+                if (!await this.db.firstByRid('@rid', project, "@type = 'Project'")) return;
+                const edges = await this.membershipEdges(project, user);
+                if (edges.some((edge) => edge.role === 'owner')) {
+                    const owners = await this.db.edgesOf<MembershipEdge>('out', 'HAS_MEMBER', [project], [], "role = 'owner'");
+                    if (!owners.some((owner) => owner.source !== user)) {
+                        await deleteDesk(project);
+                        return;
+                    }
+                }
+                await this.syncLegacyOwner(project, user, false);
+                for (const edge of edges) await this.db.sql(`DELETE FROM ${toRid(edge.rid)}`);
+            });
+        }
+    }
+
     async initializeProjectOwner(projectRid: string, userRid: string): Promise<void> {
         const project = toRid(projectRid);
         const user = toRid(userRid);
@@ -131,7 +151,7 @@ export class AccessService {
             await this.requireProjectRole(project, actorRid, ['owner']);
             const address = typeof email === 'string' ? email.trim() : '';
             if (!address || address.length > 254) throw Boom.badRequest('Enter a valid user email');
-            const user = await this.db.first<{ rid: string }>('SELECT @rid AS rid FROM User WHERE id = :id', { id: address });
+            const user = await this.db.first<{ rid: string }>('SELECT @rid AS rid FROM User WHERE id = :id AND (active IS NULL OR active = true)', { id: address });
             if (!user?.rid) throw Boom.notFound('MessyDesk user not found');
             if ((await this.membershipEdges(project, user.rid)).length) throw Boom.conflict('User is already a desk member');
             await this.assignProjectMemberRole(project, user.rid, role, true);
@@ -147,7 +167,7 @@ export class AccessService {
         if (!PROJECT_ROLES.includes(role as ProjectRole)) throw Boom.badRequest('Invalid project role');
         return this.withMembershipLock(project, async () => {
             await this.requireProjectRole(project, actorRid, ['owner']);
-            if (!await this.db.firstByRid('@rid', member, "@type = 'User'")) throw Boom.notFound('User not found');
+            if (!await this.db.firstByRid('@rid', member, "@type = 'User' AND (active IS NULL OR active = true)")) throw Boom.notFound('Active user not found');
             await this.assignProjectMemberRole(project, member, role, false);
             return this.readProjectMembers(project);
         });
