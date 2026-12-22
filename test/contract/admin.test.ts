@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { loadConfig } from '../../src/config.ts';
 import {
     get, post, put, del, call, OTHER, TARGET, onlyNew, ensureOtherUser, uniq, stripHash,
     createProject, upload, SseListener, FakeConsumer, sampleDescriptor,
@@ -294,7 +295,7 @@ test('help ingest from a service (service credential or admin)', { skip: onlyNew
         assert.match(page.text, /<html/);
     } finally {
         await consumer.unregister();
-        const dir = path.resolve(process.env.HELP_DIR || 'public/help/services', id);
+        const dir = path.resolve(process.env.HELP_DIR || path.join(loadConfig().dataDir, 'service-help'), id);
         fs.rmSync(dir, { recursive: true, force: true });
     }
 });

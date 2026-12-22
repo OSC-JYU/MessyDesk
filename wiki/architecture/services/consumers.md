@@ -158,9 +158,16 @@ Why needed:
 Help source selection order:
 
 1. `HELP_URL`
-2. Descriptor `help_url`
-3. Descriptor `source_url`
-4. Default `${service_base_url}/help`
+2. Markdown file from the `help` field in `CONFIG_JSON_PATH`
+3. Descriptor `help_url`
+4. `/help` on the service URL resolved by the consumer
+
+The backend fetches URL-based help, so the chosen URL must be reachable from the backend container.
+Set `HELP_URL` to a backend-reachable URL if the consumer connects through a different network.
+The backend stores ingested bundles under `DATA_DIR/service-help` and can still read existing
+bundles under `public/help/services`. If a page is already missing, restart its consumer to trigger
+ingest again, or call `POST /api/services/{id}/help/ingest` as a service or admin with the reachable
+`help_url`.
 
 ## Infrastructure options
 

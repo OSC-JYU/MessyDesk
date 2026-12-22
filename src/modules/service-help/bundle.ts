@@ -1,5 +1,5 @@
 // Service help bundles: a consumer asks the backend to fetch its service's help (markdown, HTML,
-// or a tar archive) and the backend stores it as a static bundle under public/help/services/<id>,
+// or a tar archive) and the backend stores it as a static bundle under DATA_DIR/service-help/<id>,
 // rewriting links so pages and assets are served from /api/services/<id>/help[/assets/...].
 //
 // Ported from the old routes/services.mjs; behaviour is unchanged.
@@ -14,7 +14,6 @@ import * as tar from 'tar';
 
 const SERVICE_ID_PATTERN = /^[a-z0-9][a-z0-9_-]*$/i;
 const SERVICE_HELP_BUNDLE_DIR = 'bundle';
-let SERVICE_HELP_DIR = '';
 let MAX_HELP_BUNDLE_FILES = 120;
 let MAX_HELP_ARCHIVE_BYTES = 25 * 1024 * 1024;
 let MAX_HELP_ARCHIVE_ENTRIES = 500;
@@ -57,9 +56,9 @@ function normalizeServiceId(rawServiceId: any) {
         return serviceId;
 }
 
-function resolveServiceHelpPath(serviceId: any) {
-        const resolvedServiceDir = path.resolve(path.join(SERVICE_HELP_DIR, serviceId));
-        if (!resolvedServiceDir.startsWith(SERVICE_HELP_DIR + path.sep) && resolvedServiceDir !== SERVICE_HELP_DIR) {
+function resolveServiceHelpPath(dir: string, serviceId: string) {
+        const resolvedServiceDir = path.resolve(dir, normalizeServiceId(serviceId));
+        if (!resolvedServiceDir.startsWith(dir + path.sep)) {
                 throw Boom.forbidden('Service help path is outside allowed directory');
         }
 
@@ -67,8 +66,7 @@ function resolveServiceHelpPath(serviceId: any) {
         return { resolvedServiceDir, htmlPath };
 }
 
-    function resolveServiceHelpAssetPath(serviceId: any, assetPath: any) {
-        const { resolvedServiceDir } = resolveServiceHelpPath(serviceId);
+    function resolveServiceHelpAssetPath(resolvedServiceDir: string, assetPath: string) {
         const bundleDir = path.join(resolvedServiceDir, SERVICE_HELP_BUNDLE_DIR);
         const requestedAsset = String(assetPath || '').replace(/^\/+/, '');
         if (!requestedAsset) {
@@ -692,20 +690,13 @@ async function ingestServiceHelpArchiveBundle({ serviceId, resolvedServiceDir, h
     };
 }
 
-function normalizeHelpSourceUrl(rawHelpUrl: any, serviceBaseUrl: any) {
-    if (!rawHelpUrl) {
-        return `${serviceBaseUrl}/help`;
-    }
-
-    const value = String(rawHelpUrl).trim();
-    if (!value) {
-        return `${serviceBaseUrl}/help`;
-    }
-
+function normalizeHelpSourceUrl(rawHelpUrl: string | undefined, serviceBaseUrl: string | null) {
+    const value = String(rawHelpUrl || '').trim() || '/help';
     if (/^https?:\/\//i.test(value)) {
         return value;
     }
 
+    if (!serviceBaseUrl) throw Boom.badRequest('Service URL is not configured');
     if (value.startsWith('/')) {
         return `${serviceBaseUrl}${value}`;
     }
@@ -761,14 +752,19 @@ function wrapServiceHelpHtml({ serviceId, title, content }: any) {
 
 export interface HelpLimits {
     dir: string;
+    legacyDir?: string;
     bundleMaxFiles: number;
     archiveMaxBytes: number;
     archiveMaxEntries: number;
 }
 
 export class ServiceHelp {
+    private readonly dir: string;
+    private readonly legacyDir: string | undefined;
+
     constructor(limits: HelpLimits) {
-        SERVICE_HELP_DIR = path.resolve(limits.dir);
+        this.dir = path.resolve(limits.dir);
+        this.legacyDir = limits.legacyDir ? path.resolve(limits.legacyDir) : undefined;
         MAX_HELP_BUNDLE_FILES = limits.bundleMaxFiles;
         MAX_HELP_ARCHIVE_BYTES = limits.archiveMaxBytes;
         MAX_HELP_ARCHIVE_ENTRIES = limits.archiveMaxEntries;
@@ -780,16 +776,14 @@ export class ServiceHelp {
 
     /** Fetches a service's help and stores it as a bundle (POST /api/services/{id}/help/ingest). */
     async ingest(serviceId: string, serviceConfig: any, requestedHelpUrl: string | undefined): Promise<any> {
-        const baseUrl = getServiceBaseUrl(serviceConfig);
-        if (!baseUrl) throw Boom.badRequest('Service URL is not configured');
-        const helpSourceUrl = normalizeHelpSourceUrl(requestedHelpUrl, baseUrl);
+        const helpSourceUrl = normalizeHelpSourceUrl(requestedHelpUrl, getServiceBaseUrl(serviceConfig));
         try {
             const help = await fetchHelp(helpSourceUrl, true);
             const helpBody: Buffer = help.body;
             const contentType = String(help.headers['content-type'] || '').toLowerCase();
             const archive = isHelpArchiveSource({ contentType, helpSourceUrl, requestedHelpUrl });
             if (!archive && !String(helpBody || '').trim()) throw Boom.badGateway('Service help response is empty');
-            const { resolvedServiceDir, htmlPath } = resolveServiceHelpPath(serviceId);
+            const { resolvedServiceDir, htmlPath } = resolveServiceHelpPath(this.dir, serviceId);
             await fse.ensureDir(resolvedServiceDir);
             const bundle = archive
                 ? await ingestServiceHelpArchiveBundle({ serviceId, resolvedServiceDir, helpBody })
@@ -820,7 +814,7 @@ export class ServiceHelp {
         const text = String(markdown || '');
         if (!text.trim()) throw Boom.badRequest('Help content is empty');
         if (Buffer.byteLength(text) > MAX_HELP_MARKDOWN_BYTES) throw Boom.entityTooLarge('Help content is too large');
-        const { resolvedServiceDir, htmlPath } = resolveServiceHelpPath(serviceId);
+        const { resolvedServiceDir, htmlPath } = resolveServiceHelpPath(this.dir, serviceId);
         await fse.emptyDir(resolvedServiceDir);
         const title = extractMarkdownTitle(text, serviceId);
         await fse.writeFile(htmlPath, wrapServiceHelpHtml({ serviceId, title, content: marked.parse(text) }), 'utf8');
@@ -835,14 +829,23 @@ export class ServiceHelp {
         };
     }
 
+    private async readPaths(serviceId: string) {
+        const stored = resolveServiceHelpPath(this.dir, serviceId);
+        if (this.legacyDir && !(await fse.pathExists(stored.htmlPath))) {
+            return resolveServiceHelpPath(this.legacyDir, serviceId);
+        }
+        return stored;
+    }
+
     async page(serviceId: string): Promise<string> {
-        const { htmlPath } = resolveServiceHelpPath(normalizeServiceId(serviceId));
+        const { htmlPath } = await this.readPaths(serviceId);
         if (!(await fse.pathExists(htmlPath))) throw Boom.notFound('Service help page not found');
         return fsp.readFile(htmlPath, 'utf8');
     }
 
     async asset(serviceId: string, assetPath: string): Promise<{ body: Buffer; contentType: string }> {
-        const { resolvedAssetPath, legacyBundleAssetPath } = resolveServiceHelpAssetPath(normalizeServiceId(serviceId), assetPath);
+        const { resolvedServiceDir } = await this.readPaths(serviceId);
+        const { resolvedAssetPath, legacyBundleAssetPath } = resolveServiceHelpAssetPath(resolvedServiceDir, assetPath);
         const rootExists = await fse.pathExists(resolvedAssetPath);
         if (!rootExists && !(await fse.pathExists(legacyBundleAssetPath))) throw Boom.notFound('Service help asset not found');
         const filePath = rootExists ? resolvedAssetPath : legacyBundleAssetPath;

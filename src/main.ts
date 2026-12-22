@@ -163,7 +163,11 @@ async function main(): Promise<void> {
         setMerge: new SetMerge(db, store, layout, access, nodes),
         zipJobs: new ZipJobs(layout, files, publisher, config.setZipJobTtlMs, new ZipLineage(db, access, layout), registry),
         registry,
-        serviceHelp: new ServiceHelp({ dir: path.join(config.helpDir, 'services'), bundleMaxFiles: config.help.bundleMaxFiles, archiveMaxBytes: config.help.archiveMaxBytes, archiveMaxEntries: config.help.archiveMaxEntries }),
+        serviceHelp: new ServiceHelp({
+            dir: path.join(config.dataDir, 'service-help'),
+            legacyDir: path.join(config.helpDir, 'services'),
+            ...config.help,
+        }),
         processing, batches,
         results: new ResultsService({ db, store, layout, nodes, batches, tags, ner, thumbnails, registry, sse, pdfIntake, logger, apiUrl: config.apiUrl }),
         tags,
