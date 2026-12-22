@@ -14,12 +14,13 @@ Auth: **user** = `mail` header (or dev mode), **admin** = user with `access: adm
 |---|---|---|---|
 | GET | `/api` | user | `MessyDesk API` (session check) |
 | GET | `/api/sso` | open | `{mail, name}` from proxy headers |
-| GET | `/api/me` | user | `{rid, group, access, id, mode, settings}` |
+| GET | `/api/me` | user | `{rid, group, access, id, mode, settings}`; the app sends `X-MD-App-Visit: 1` on session initialization to record a visit outside development mode. Plain requests and background polling do not record visits. |
 | PUT | `/api/me/settings` | user | partial `{theme, cookie, motion, group_pdf, lineage_compare, hide_demos, desk_view, language}`; 400 on unknown keys/values. `language` is `en` or `fi` and is omitted until chosen. `hide_demos` (`on` hides the Learn MessyDesk card) and `desk_view` (`grid`, `list`) are for the front page |
 | GET / POST | `/api/users` | admin | list / create `{id, label}` (400 invalid, 409 exists); creation returns `email_notification.sent` and keeps the account if sending fails |
 | PUT | `/api/users/{rid}/deactivate` | admin | block access and send a deactivation email; 503 means access is blocked but email must be retried |
 | DELETE | `/api/users/{rid}` | admin | 202 starts permanent background removal of the notified, inactive account and its exclusively owned desks and files; 409 if the account is still active or has not been notified |
 | GET / PUT | `/api/admin/approval-email` | admin | read / save the shared `{subject, body}` account-creation email; `{{name}}` substitutes the user's name (or email) |
+| GET | `/api/admin/overview?page=1` | admin | read-only system counts (including enabled and registered accounts), recent activity (`users`, `startedAt`, `partial`), queue totals, volume capacity, and a cached desk-size ranking (10 per page). Counts, activity, queues, and volume are independently `null` when unavailable; development mode does not track activity. See the [admin overview proposal](proposals/admin-dashboard.md) for metric definitions. |
 | PUT | `/api/users/{rid}/service-groups` | admin | `{service_groups: []}` |
 | POST | `/api/permissions/request` | open | identity from headers; body `{ purpose, language }` (`purpose` optional text of at most 2000 characters; `language` required, `en` or `fi`); 409 when already requested or a user; mails `ACCESS_REQUEST_MAIL_TO` when SMTP is configured. The language is copied to the user account when created for the same identity. |
 | GET | `/api/permissions/request` | admin | |

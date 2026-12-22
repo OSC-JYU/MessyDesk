@@ -17,7 +17,7 @@ function purposeOf(payload: unknown): string {
     return purpose;
 }
 
-export function userRoutes({ users, tokenBudget, mailer, layout, logger, deletes, sse }: Deps): ServerRoute[] {
+export function userRoutes({ users, tokenBudget, mailer, layout, logger, deletes, sse }: Deps, trackActivity = false): ServerRoute[] {
     return [
         {
             method: 'GET',
@@ -33,18 +33,24 @@ export function userRoutes({ users, tokenBudget, mailer, layout, logger, deletes
         {
             method: 'GET',
             path: '/api/me',
-            handler: async (request) => {
+            options: { auth: 'mail', cors: { additionalHeaders: ['X-MD-App-Visit'] } },
+            handler: async (request, h) => {
                 const user = currentUser(request);
                 const me = await users.find(user.id);
                 if (!me) throw Boom.unauthorized('User not found');
-                return {
+                if (trackActivity && request.headers['x-md-app-visit'] === '1' && !request.headers.authorization) {
+                    await users.recordAppVisit(me).catch((error) => {
+                        logger.warn(`Could not record user activity: ${error}`);
+                    });
+                }
+                return h.response({
                     rid: me.rid,
                     group: me.group,
                     access: me.access,
                     id: user.id,
                     mode: process.env.MODE || 'production',
                     settings: withDefaults(me.settings),
-                };
+                }).header('cache-control', 'no-store');
             },
         },
         {

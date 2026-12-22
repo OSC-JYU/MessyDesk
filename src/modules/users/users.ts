@@ -9,7 +9,7 @@ import { UI_LANGUAGES } from './settings.ts';
 
 export const DEFAULT_USER = 'local.user@localhost';
 const EMAIL = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
-const USER_FIELDS = '@rid AS rid, group, access, service_groups, label, id, active, settings, deactivation_notified';
+const USER_FIELDS = '@rid AS rid, group, access, service_groups, label, id, active, settings, deactivation_notified, last_app_visit';
 
 export class UsersService {
     private readonly db: ArcadeClient;
@@ -34,8 +34,14 @@ export class UsersService {
         return this.db.first<UserRecord>(`SELECT ${USER_FIELDS} FROM User WHERE id = :id`, { id: mailOrRid });
     }
 
-    list(): Promise<any[]> {
-        return this.db.rows('SELECT FROM User ORDER BY label');
+    async list(): Promise<any[]> {
+        const rows = await this.db.rows('SELECT FROM User ORDER BY label');
+        return rows.map(({ last_app_visit: _activity, ...user }) => user);
+    }
+
+    async recordAppVisit(user: UserRecord, now = Date.now()): Promise<void> {
+        if (user.last_app_visit !== undefined && user.last_app_visit >= now - 60_000) return;
+        await this.store.setAttribute(user.rid, 'last_app_visit', now);
     }
 
     async create(data: Record<string, any>): Promise<any> {
@@ -46,6 +52,7 @@ export class UsersService {
         if (Number(existing?.users) > 0) throw Boom.conflict('User with that email already exists!');
         const content: Record<string, unknown> = { ...data };
         delete content.deactivation_notified;
+        delete content.last_app_visit;
         const pending = await this.db.first<{ language?: string }>('SELECT language FROM Request WHERE id = :id', { id });
         if (pending?.language && UI_LANGUAGES.includes(pending.language)) {
             content.settings = { ...(data.settings || {}), language: pending.language };

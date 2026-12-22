@@ -7,6 +7,45 @@ import {
     createProject, upload, SseListener, FakeConsumer, sampleDescriptor,
 } from './helpers.ts';
 
+test('admin overview counts desks and uploaded files on the live backend', { skip: onlyNew }, async () => {
+    const before = await get('/api/admin/overview');
+    assert.equal(before.status, 200);
+    assert.ok(before.body.volume.capacity > 0);
+    assert.ok(before.body.counts.enabledAccounts >= 1);
+    const desk = await createProject();
+    try {
+        const uploaded = await upload(desk['@rid'], [{ name: 'dashboard.txt', type: 'text/plain', content: 'Overview test' }]);
+        assert.equal(uploaded.status, 200, uploaded.text);
+        const response = await get('/api/admin/overview');
+        assert.equal(response.status, 200);
+        assert.equal(response.body.counts.desks, before.body.counts.desks + 1);
+        assert.equal(response.body.counts.files, before.body.counts.files + 1);
+    } finally {
+        await del(`/api/projects/${stripHash(desk['@rid'])}`);
+    }
+});
+
+test('admin overview counts authenticated app visits once and excludes ordinary session checks', { skip: onlyNew }, async (t) => {
+    const url = '/api/admin/overview';
+    const before = (await get(url)).body;
+    if (!before.activity) return t.skip('Activity tracking is disabled in development mode');
+    const id = `contract-${uniq('activity').split(' ')[1]}@example.com`;
+    const user = await post('/api/users', { id, label: 'Activity contract account' });
+    assert.equal(user.status, 200, user.text);
+    assert.equal((await get('/api/me', { user: id })).status, 200);
+    const registered = (await get(url)).body;
+    assert.equal(registered.counts.registeredUsers, before.counts.registeredUsers + 1);
+    assert.equal(registered.activity.users, before.activity.users);
+    const visit = { user: id, headers: { 'X-MD-App-Visit': '1' } };
+    assert.equal((await get('/api/me', visit)).status, 200);
+    assert.equal((await get('/api/me', visit)).status, 200);
+    const after = (await get(url)).body;
+    assert.equal(after.activity.users, before.activity.users + 1);
+    assert.equal(after.counts.registeredUsers, registered.counts.registeredUsers);
+    const accounts = (await get('/api/users')).body;
+    assert.ok(!Object.hasOwn(accounts.find((account: { id: string }) => account.id === id), 'last_app_visit'));
+});
+
 test('services: admin install, reload and forget', async () => {
     const id = 'md-contract-inst-' + uniq('i').split(' ')[1];
     await ensureOtherUser();

@@ -60,12 +60,12 @@ export async function fileSizeMb(p: string): Promise<number> {
     return Number((stats.size / (1024 * 1024)).toFixed(1));
 }
 
-export async function directorySizeBytes(dir: string): Promise<number> {
-    if (!dir || !(await exists(dir))) return 0;
+export async function directorySizeBytes(dir: string, { strict = false } = {}): Promise<number> {
+    if (!strict && (!dir || !(await exists(dir)))) return 0;
     let total = 0;
     for (const entry of await fsp.readdir(dir, { withFileTypes: true })) {
         const full = path.join(dir, entry.name);
-        if (entry.isDirectory()) total += await directorySizeBytes(full);
+        if (entry.isDirectory()) total += await directorySizeBytes(full, { strict });
         else if (entry.isFile()) total += (await fsp.stat(full)).size;
     }
     return total;

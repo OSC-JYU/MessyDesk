@@ -95,6 +95,33 @@ test('active jobs are grouped per batch, filtered per user, without thumbnails',
     q.close();
 });
 
+test('overview counts all queue rows by eligibility and lease, without exposing payloads', () => {
+    const q = makeQueue({ dbPath: ':memory:' });
+    try {
+        const now = '2026-01-02T12:00:00.000Z';
+        const before = '2026-01-02T11:00:00.000Z';
+        const after = '2026-01-02T13:00:00.000Z';
+        const insert = q.open().prepare(`
+            INSERT INTO queue_jobs (queue, status, next_retry_at, lease_until, payload_json, created_at, updated_at)
+            VALUES (?, ?, ?, ?, '{}', ?, ?)
+        `);
+        for (let i = 0; i < 205; i++) insert.run('svc', 'queued', before, null, before, now);
+        insert.run('svc', 'queued', after, null, before, now);
+        insert.run('svc', 'running', before, now, before, now);
+        insert.run('svc', 'running', before, before, before, now);
+        insert.run('svc', 'failed', before, null, before, now);
+        insert.run('svc', 'done', before, null, before, now);
+        insert.run('svc_batch', 'queued', now, null, before, now);
+
+        assert.deepEqual(q.overview(new Date(now)), [
+            { queue: 'svc', ready: 205, retrying: 1, running: 1, expired: 1, failed: 1, oldestReadyAt: before },
+            { queue: 'svc_batch', ready: 1, retrying: 0, running: 0, expired: 0, failed: 0, oldestReadyAt: now },
+        ]);
+    } finally {
+        q.close();
+    }
+});
+
 test('a batch is aborted after consecutive permanent failures', () => {
     const q = makeQueue({ maxAttempts: 1, batchAbortConsecutive: 2, batchAbortPercent: 101 });
     for (let i = 0; i < 4; i += 1) q.publish('svc_batch', { set_process: '#2:2', process: { '@rid': '#2:2' }, userId: '#9:9' });

@@ -16,6 +16,8 @@ import { SseHub } from './platform/sse/hub.ts';
 import { DataLayout } from './platform/storage/layout.ts';
 import { GraphStore } from './shared/graph-store.ts';
 import { AccessService } from './modules/access/access.ts';
+import { AdminOverview } from './modules/admin/overview.ts';
+import { adminRoutes } from './modules/admin/routes.ts';
 import { BatchState } from './modules/batches/batch-state.ts';
 import { FilesService } from './modules/files/files.ts';
 import { PdfIntake } from './modules/files/pdf-intake.ts';
@@ -60,6 +62,7 @@ import { tagRoutes } from './modules/tags/routes.ts';
 import { TagsService } from './modules/tags/tags.ts';
 import { ThumbnailService } from './modules/thumbnails/thumbnails.ts';
 import { userRoutes } from './modules/users/routes.ts';
+import { startActivityTracking } from './modules/users/activity.ts';
 import { UsersService } from './modules/users/users.ts';
 
 async function main(): Promise<void> {
@@ -119,6 +122,11 @@ async function main(): Promise<void> {
 
     const registry = new ServiceRegistry(config.serviceRegistryPath, config.consumerTtlSeconds);
     await registry.load();
+    const activityStartedAt = config.development ? null : await startActivityTracking(config.dataDir).catch((error) => {
+        logger.warn(`Could not start user activity tracking: ${error}`);
+        return null;
+    });
+    const adminOverview = new AdminOverview(db, layout, queue, registry, (m) => logger.warn(m), activityStartedAt);
     const nodes = new NodesService(db, store, layout, { log: (m) => logger.warn(m) });
     const deskGraph = new DeskGraph(db, config.apiUrl);
     const thumbnails = new ThumbnailService(publisher, layout);
@@ -181,7 +189,8 @@ async function main(): Promise<void> {
     server.route([
         staticRoute(),
         ...miscRoutes(deps),
-        ...userRoutes(deps),
+        ...adminRoutes(adminOverview),
+        ...userRoutes(deps, activityStartedAt !== null),
         ...projectRoutes(deps),
         ...demoRoutes(deps),
         ...fileRoutes(deps),
@@ -194,6 +203,7 @@ async function main(): Promise<void> {
         ...tagRoutes(deps),
     ]);
     await server.start();
+    const storageInventory = adminOverview.startInventory();
     logger.info(`MessyDesk running at: ${server.info.uri}`);
     const expirePdfIntake = () => pdfIntake.expireFailed((msg) => logger.warn(msg))
         .catch((error) => logger.error(`PDF intake cleanup failed: ${error.message}`));
@@ -203,6 +213,7 @@ async function main(): Promise<void> {
     const shutdown = async () => {
         logger.info('Shutting down');
         clearInterval(pdfCleanup);
+        clearInterval(storageInventory);
         sse.closeAll();
         await server.stop({ timeout: 5000 });
         await processing.idle();

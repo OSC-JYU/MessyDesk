@@ -46,6 +46,16 @@ export interface FailResult {
     abort_detail?: Record<string, unknown>;
 }
 
+export interface QueueOverviewRow {
+    queue: string;
+    ready: number;
+    retrying: number;
+    running: number;
+    expired: number;
+    failed: number;
+    oldestReadyAt: string | null;
+}
+
 const JOB_STATUSES = new Set(['queued', 'running', 'done', 'failed', 'cancelled']);
 
 export function isThumbnailPayload(payload: any): boolean {
@@ -404,6 +414,30 @@ export class JobQueue {
      * Active (queued/running) jobs grouped by batch for the jobs panel. Internal thumbnail jobs
      * are hidden. `userRid` limits the list to that user's jobs (null = everyone, for admins).
      */
+    overview(now = new Date()): QueueOverviewRow[] {
+        return this.open().prepare(`
+            SELECT queue,
+                   COUNT(CASE WHEN status = 'queued' AND next_retry_at <= :now THEN 1 END) AS ready,
+                   COUNT(CASE WHEN status = 'queued' AND next_retry_at > :now THEN 1 END) AS retrying,
+                   COUNT(CASE WHEN status = 'running' AND lease_until >= :now THEN 1 END) AS running,
+                   COUNT(CASE WHEN status = 'running' AND lease_until < :now THEN 1 END) AS expired,
+                   COUNT(CASE WHEN status = 'failed' THEN 1 END) AS failed,
+                   MIN(CASE WHEN status = 'queued' AND next_retry_at <= :now THEN next_retry_at END) AS oldestReadyAt
+            FROM queue_jobs
+            WHERE status IN ('queued', 'running', 'failed')
+            GROUP BY queue
+            ORDER BY oldestReadyAt IS NULL, oldestReadyAt, queue
+        `).all({ now: now.toISOString() }).map((row) => ({
+            queue: String(row.queue),
+            ready: Number(row.ready),
+            retrying: Number(row.retrying),
+            running: Number(row.running),
+            expired: Number(row.expired),
+            failed: Number(row.failed),
+            oldestReadyAt: typeof row.oldestReadyAt === 'string' ? row.oldestReadyAt : null,
+        }));
+    }
+
     activeJobs(userRid: string | null): any[] {
         const db = this.open();
         const rows = db.prepare(`

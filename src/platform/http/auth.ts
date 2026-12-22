@@ -20,6 +20,7 @@ export interface UserRecord {
     group?: string;
     access?: string;
     active?: boolean;
+    last_app_visit?: number;
     deactivation_notified?: boolean;
     service_groups?: string[];
     settings?: Record<string, unknown>;
